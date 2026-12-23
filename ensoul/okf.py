@@ -401,33 +401,196 @@ def _sync_agent_index(agent_id: str) -> None:
 
 
 def search(agent_id: str, query: str, limit: int = 5) -> list[dict]:
-    """Full-text search over an agent's wiki, BM25-ranked via SQLite FTS5 (H1).
+    """Search an agent's wiki. FTS5 BM25 by default; when an embedding
+    provider is configured (ENSOUL_EMBEDDING_URL + ENSOUL_EMBEDDING_MODEL),
+    hybrid retrieval adds a vector candidate list and fuses with Reciprocal
+    Rank Fusion (k=60, P0).
 
     The index at <agent_dir>/.fts/index.db is synced incrementally before each
     query, so it is always consistent with the OKF bundle. Only new or changed
     concept files are read from disk. Persona (AGENT.md) and OKF reserved files
     are excluded (H7).
+
+    Output shape is unchanged: agent_id / concept_id / title / type / score /
+    snippet (top `limit`, deduped).
+
+    Score semantics (IMPORTANT — the two modes are not comparable):
+      - FTS-only (default, or when the embedding call fails): `score` is the
+        negated BM25 score (higher = better, unbounded, >= 0).
+      - Hybrid: `score` is the RRF fused score, sum(1/(60+rank)) over the FTS
+        and vector candidate lists (higher = better, typically 0.01–0.03).
+        RRF scores are dimensionless rank-fusion values; do not compare them
+        numerically with BM25 scores or across modes — they only order results
+        within one response.
     """
     base = _agent_dir(agent_id)
     if not base.exists():
+        return []
+    if limit <= 0 or not (query or "").strip():
         return []
 
     _sync_agent_index(agent_id)
 
     from . import fts
-    hits = fts.search(base, query, limit=limit)
-    out = []
-    for h in hits:
-        cid = h["concept_id"]
-        out.append({
-            "agent_id": agent_id,
-            "concept_id": cid,
-            "title": h.get("title") or cid,
-            "type": h.get("type", ""),
-            "score": round(h["score"], 4),
-            "snippet": _snippet(h.get("body_preview", ""), query.split()),
-        })
-    return out
+    cfg = fts.embedding_config()
+    if cfg is None:
+        # Default: pure FTS5, byte-for-byte the pre-P0 behavior (plus the
+        # snippet fix, which is independent of embeddings).
+        hits = fts.search(base, query, limit=limit)
+        return [_format_hit(agent_id, base, h["concept_id"], h["score"], query)
+                for h in hits]
+
+    # Hybrid path (P0): FTS top max(4*limit, 20) + vector top same size,
+    # fused with RRF (k=60) and deduped to top `limit`.
+    candidate_limit = max(4 * limit, 20)
+    fts_hits = fts.search(base, query, limit=candidate_limit)
+
+    # Embed the query. Any failure (not configured stays above; timeout /
+    # non-2xx / invalid JSON / bad shape) silently degrades to the exact
+    # FTS-only result — never raises, never changes the response shape.
+    try:
+        query_vec = fts.embed_texts([query], cfg)[0]
+    except Exception:
+        return [_format_hit(agent_id, base, h["concept_id"], h["score"], query)
+                for h in fts_hits[:limit]]
+
+    # Lazily embed at most 8 missing concepts per search (best effort).
+    _backfill_embeddings(agent_id, base, cfg, expected_dim=len(query_vec),
+                         max_count=_BACKFILL_LIMIT)
+
+    vec_hits = fts.rank_by_vector(base, cfg["model"], query_vec, candidate_limit)
+    fused = _rrf_fuse([h["concept_id"] for h in fts_hits],
+                      [v["concept_id"] for v in vec_hits], limit)
+    return [_format_hit(agent_id, base, cid, score, query)
+            for cid, score in fused]
+
+
+# RRF constant (Cormack et al. 2009): score = sum(1/(k+rank)). Larger k =
+# flatter fusion; 60 is the standard default.
+_RRF_K = 60
+# Per-search cap on lazy embedding backfill (cost control: a cold index of N
+# concepts must not turn one search into N embedding requests).
+_BACKFILL_LIMIT = 8
+
+
+def _rrf_fuse(fts_ids: list[str], vec_ids: list[str],
+              limit: int) -> list[tuple[str, float]]:
+    """Reciprocal Rank Fusion over two ranked id lists, deduped to top `limit`.
+
+    Each candidate gets sum(1/(_RRF_K + rank)) over the lists it appears in
+    (rank is 1-based; at most one contribution per list). Ties are broken in
+    favour of FTS hits (then better FTS rank, then concept_id), so adding a
+    vector list never demotes an unambiguous keyword hit."""
+    scores: dict[str, float] = {}
+    fts_rank: dict[str, int] = {}
+    for rank, cid in enumerate(fts_ids, start=1):
+        if cid in fts_rank:  # defensive dedupe within the FTS list
+            continue
+        fts_rank[cid] = rank
+        scores[cid] = scores.get(cid, 0.0) + 1.0 / (_RRF_K + rank)
+    seen_vec: set[str] = set()
+    for rank, cid in enumerate(vec_ids, start=1):
+        if cid in seen_vec:
+            continue
+        seen_vec.add(cid)
+        scores[cid] = scores.get(cid, 0.0) + 1.0 / (_RRF_K + rank)
+    ordered = sorted(
+        scores.items(),
+        key=lambda kv: (-kv[1], fts_rank.get(kv[0], len(fts_ids) + 1), kv[0]))
+    return ordered[:limit]
+
+
+def _backfill_embeddings(agent_id: str, base: Path, cfg: dict,
+                         expected_dim: int | None = None,
+                         max_count: int = _BACKFILL_LIMIT) -> int:
+    """Lazily embed up to `max_count` indexed concepts missing a usable vector.
+
+    Best effort: any read/parse/provider failure is swallowed and the search
+    continues with whatever vectors are already cached. Returns how many
+    vectors were stored. Reads the .md source of truth directly because the
+    meta cache only stores a 500-char preview."""
+    from . import fts
+    try:
+        missing = fts.missing_embedding_ids(
+            base, cfg["model"], expected_dim=expected_dim)
+    except Exception:
+        return 0
+    if not missing:
+        return 0
+    texts: list[str] = []
+    ids: list[str] = []
+    hashes: list[str] = []
+    for cid in missing[:max_count]:
+        try:
+            fm, body = parse_markdown(
+                (base / f"{cid}.md").read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        tags = " ".join(str(t) for t in (fm.get("tags") or []))
+        text = fts.concept_embedding_text(
+            str(fm.get("title", "")), str(fm.get("description", "")),
+            tags, body)
+        if not text:
+            continue
+        texts.append(text)
+        ids.append(cid)
+        hashes.append(fts.content_hash(text))
+    if not texts:
+        return 0
+    try:
+        vecs = fts.embed_texts(texts, cfg)
+        fts.store_embeddings(base, cfg["model"], list(zip(ids, vecs, hashes)))
+    except Exception:
+        return 0
+    return len(ids)
+
+
+def _format_hit(agent_id: str, base: Path, concept_id: str, score: float,
+                query: str) -> dict:
+    """Build one result row in the stable wiki_search shape.
+
+    Snippet is located on the FULL body (read from the .md source of truth),
+    not the 500-char cached preview — so a hit in the second half of a long
+    body still shows an excerpt around the match. Title/type come from the
+    meta cache (H1: never the CJK-segmented FTS table). Vector-only hits (no
+    literal query term in the body) fall back to the start of the body."""
+    from . import fts
+    meta = fts.get_meta(base, concept_id) or {}
+    try:
+        body = read_concept(agent_id, concept_id)["body"]
+    except Exception:
+        body = meta.get("body_preview", "") or ""
+    return {
+        "agent_id": agent_id,
+        "concept_id": concept_id,
+        "title": meta.get("title") or concept_id,
+        "type": meta.get("type", ""),
+        "score": round(score, 4),
+        "snippet": _snippet(body, query.split()),
+    }
+
+
+def _embed_concept_best_effort(agent_id: str, concept_id: str, title,
+                               description, tags_text: str, body: str) -> None:
+    """Embed one concept synchronously, best effort (P0 write path).
+
+    No-op when embeddings are not configured (zero-dependency default).
+    Swallows every error: writes must succeed even if the provider is down or
+    times out. A missing vector is lazily backfilled by the next search."""
+    from . import fts
+    cfg = fts.embedding_config()
+    if cfg is None:
+        return
+    text = fts.concept_embedding_text(title, description, tags_text, body)
+    if not text:
+        return
+    base = _agent_dir(agent_id)
+    try:
+        vec = fts.embed_texts([text], cfg)[0]
+        fts.store_embedding(base, concept_id, cfg["model"], vec,
+                            fts.content_hash(text))
+    except Exception:
+        return
 
 
 def write_concept(agent_id: str, concept_id: str, type: str,
@@ -459,12 +622,18 @@ def write_concept(agent_id: str, concept_id: str, type: str,
     fm["machine"] = current_machine()
 
     f = _agent_dir(agent_id) / f"{concept_id}.md"
+    tags_text = " ".join(str(t) for t in (tags or []))
     # Lock serializes concurrent writers to the same concept (last-writer-wins
     # deterministically); the atomic write below still guards against torn
     # files on crash. Two layers, two jobs (ROADMAP #12/D9).
     with _agent_lock(agent_id):
         _atomic_write_text(f, serialize(fm, body))
-        return read_concept(agent_id, concept_id)
+        result = read_concept(agent_id, concept_id)
+    # Best-effort embedding AFTER the atomic write and OUTSIDE the lock: a
+    # down/slow provider must never block or fail the write (P0).
+    _embed_concept_best_effort(agent_id, concept_id, title, description,
+                               tags_text, body)
+    return result
 
 
 def append_log(agent_id: str, action: str, detail: str) -> dict:
@@ -552,7 +721,34 @@ def rebuild_index(agent_id: str) -> dict:
         })
 
     fts.sync_index(base, concepts)
-    return {"agent_id": agent_id, "indexed_concepts": len(concepts)}
+
+    # P0: when embeddings are configured, batch-fill them here (the index was
+    # just cleared, so nothing is cached yet). Best effort: if the provider is
+    # down we stop and leave the rest to lazy backfill on search. Unconfigured
+    # => FTS-only rebuild, exactly as before.
+    embedded = 0
+    cfg = fts.embedding_config()
+    if cfg is not None and concepts:
+        batch_size = 32
+        pairs = []
+        for c in concepts:
+            text = fts.concept_embedding_text(
+                c["title"], c["description"], c["tags"], c["body"])
+            if text:
+                pairs.append((c["concept_id"], text))
+        for i in range(0, len(pairs), batch_size):
+            chunk = pairs[i:i + batch_size]
+            try:
+                vecs = fts.embed_texts([t for _, t in chunk], cfg)
+            except Exception:
+                break
+            fts.store_embeddings(
+                base, cfg["model"],
+                [(cid, vec, fts.content_hash(text))
+                 for (cid, text), vec in zip(chunk, vecs)])
+            embedded += len(chunk)
+    return {"agent_id": agent_id, "indexed_concepts": len(concepts),
+            "embedded_concepts": embedded}
 
 
 def _snippet(body: str, words: list[str], width: int = 160) -> str:

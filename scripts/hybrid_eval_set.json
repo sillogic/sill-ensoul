@@ -1,0 +1,154 @@
+{
+  "description": "sill-ensoul P0 hybrid-retrieval evaluation set. 12 concepts, 48 queries: 同义改写 (paraphrase) / 跨语言 (cross_lang) / 关键词 (keyword) / CJK short query. Expected ids are concept_ids in the temp KB built by scripts/eval_hybrid.py. Used only for offline Recall@5 comparison between pure FTS and hybrid (embeddings + RRF); numbers are only meaningful when a real embedding endpoint is configured.",
+  "concepts": [
+    {
+      "concept_id": "projects/recsys-tower",
+      "type": "Project",
+      "title": "推荐系统双塔召回",
+      "description": "召回阶段的向量化检索方案",
+      "tags": ["recsys", "retrieval", "embedding", "双塔"],
+      "body": "召回阶段用双塔模型把用户和物品编码成向量，离线训练、在线用近似最近邻检索。负采样比例 1:4，温度系数 0.07。物品塔输出 64 维 embedding，入库到 Faiss 索引。"
+    },
+    {
+      "concept_id": "expertise/overfitting-guard",
+      "type": "Reference",
+      "title": "过拟合防治三件套",
+      "description": "训练集与验证集背离时的处理手段",
+      "tags": ["training", "regularization", "过拟合"],
+      "body": "训练集指标持续上升而验证集开始反弹时就是过拟合。常用手段是 Dropout、早停和学习率衰减，再配合权重衰减。数据量不足时优先做数据增强而不是加深网络。"
+    },
+    {
+      "concept_id": "projects/db-migration",
+      "type": "Project",
+      "title": "数据库平滑迁移实战",
+      "description": "从 MySQL 迁到 PostgreSQL 的切流步骤",
+      "tags": ["database", "migration", "mysql", "postgresql"],
+      "body": "从 MySQL 迁到 PostgreSQL 时，先打开双写并逐表校验行数，再灰度切读、最后切写。回滚脚本必须提前演练，切流当天保留旧库只读一整天。"
+    },
+    {
+      "concept_id": "projects/http-auth",
+      "type": "Project",
+      "title": "远程 HTTP 服务的 Bearer 鉴权",
+      "description": "令牌校验与 fail-closed 启动检查",
+      "tags": ["security", "auth", "http", "token"],
+      "body": "每个请求都要校验 Authorization 头里的令牌，用常量时间比较防止时序攻击。缺少令牌配置时服务应当 fail-closed 拒绝启动，未授权请求一律返回 401。"
+    },
+    {
+      "concept_id": "expertise/sqlite-concurrency",
+      "type": "Reference",
+      "title": "SQLite 并发写入的互斥锁方案",
+      "description": "多进程写冲突与写锁等待",
+      "tags": ["sqlite", "concurrency", "locking"],
+      "body": "SQLite 默认 busy_timeout 为 0，多进程同时写会直接报 database is locked。用 BEGIN IMMEDIATE 取得写锁并设置超时等待，锁文件要选专用文件，不能锁会被 replace 的目标文件。"
+    },
+    {
+      "concept_id": "projects/frontend-quality",
+      "type": "Project",
+      "title": "前端界面设计评审要点",
+      "description": "排版、配色与可访问性检查",
+      "tags": ["frontend", "ui", "design", "accessibility"],
+      "body": "页面排版要有清晰的视觉层级，配色避免高饱和渐变，交互控件要满足对比度与键盘可访问性。减少无意义的发光阴影和装饰性动画，留白比堆组件更有效。"
+    },
+    {
+      "concept_id": "expertise/code-review-checklist",
+      "type": "Reference",
+      "title": "代码评审检查清单",
+      "description": "边界条件、异常路径与测试覆盖",
+      "tags": ["review", "quality", "testing"],
+      "body": "评审时重点看边界条件、异常路径和并发竞争，确认新增逻辑有对应测试覆盖，错误处理没有静默吞掉异常。命名要表达意图，函数保持短小。"
+    },
+    {
+      "concept_id": "projects/llm-eval",
+      "type": "Project",
+      "title": "大模型检索评测方法",
+      "description": "标准答案集合与召回指标",
+      "tags": ["eval", "benchmark", "llm", "recall"],
+      "body": "评测先构造带标准答案的查询集合，用 Recall@5 和 MRR 衡量召回质量，再抽样人工复核排序相关性。固定随机种子，对比基线时只改一个变量。"
+    },
+    {
+      "concept_id": "expertise/git-workflow",
+      "type": "Reference",
+      "title": "Git 分支与提交规范",
+      "description": "特性分支、rebase 与提交信息",
+      "tags": ["git", "workflow", "commit"],
+      "body": "每个任务从主干切出特性分支，小步提交并写清动机，合并前先 rebase 到最新主干。提交信息动词开头，避免一个巨型 commit 混合重构与功能改动。"
+    },
+    {
+      "concept_id": "projects/monitoring-alert",
+      "type": "Project",
+      "title": "线上监控与告警阈值",
+      "description": "延迟分位数、错误率与告警降噪",
+      "tags": ["monitoring", "alerting", "observability"],
+      "body": "核心接口要采集延迟分位数、错误率和吞吐量三个指标，日志打上请求编号方便串联。告警阈值按历史波动分位数设定，告警要能指向处理手册，避免噪音疲劳。"
+    },
+    {
+      "concept_id": "expertise/prompt-engineering",
+      "type": "Reference",
+      "title": "提示词设计模式",
+      "description": "角色、约束、输出格式与少样本示例",
+      "tags": ["prompt", "llm", "instruction"],
+      "body": "写提示词先说清角色和目标，再列硬性约束与输出格式，复杂任务给两三个少样本示例。把长期规则放系统提示，把本次输入放用户消息，减少互相矛盾。"
+    },
+    {
+      "concept_id": "projects/mobile-offline",
+      "type": "Project",
+      "title": "移动端离线缓存与同步",
+      "description": "弱网队列、乐观更新与冲突合并",
+      "tags": ["mobile", "offline", "sync", "cache"],
+      "body": "弱网环境下操作先写入本地队列，界面乐观更新，联网后按顺序回放请求。与服务端版本冲突时采用字段级合并并提示用户，关键写操作做幂等键防重复。"
+    }
+  ],
+  "queries": [
+    {"id": "zh-01", "category": "paraphrase", "query": "粗排前怎么快速筛出候选物品", "expected": ["projects/recsys-tower"]},
+    {"id": "zh-02", "category": "paraphrase", "query": "怎样避免训练后期泛化能力下降", "expected": ["expertise/overfitting-guard"]},
+    {"id": "zh-03", "category": "paraphrase", "query": "老数据库换成新数据库怎么保证不停服", "expected": ["projects/db-migration"]},
+    {"id": "zh-04", "category": "paraphrase", "query": "怎么防止服务在没配密钥时被启动", "expected": ["projects/http-auth"]},
+    {"id": "zh-05", "category": "paraphrase", "query": "多进程同时写数据库文件报锁冲突怎么办", "expected": ["expertise/sqlite-concurrency"]},
+    {"id": "zh-06", "category": "paraphrase", "query": "页面看起来太花哨怎么改得克制", "expected": ["projects/frontend-quality"]},
+    {"id": "zh-07", "category": "paraphrase", "query": "评审别人代码时应该重点检查什么", "expected": ["expertise/code-review-checklist"]},
+    {"id": "zh-08", "category": "paraphrase", "query": "怎样衡量检索系统找得全不全", "expected": ["projects/llm-eval"]},
+    {"id": "zh-09", "category": "paraphrase", "query": "多人协作时分支怎么合才干净", "expected": ["expertise/git-workflow"]},
+    {"id": "zh-10", "category": "paraphrase", "query": "线上出错怎么第一时间发现", "expected": ["projects/monitoring-alert"]},
+    {"id": "zh-11", "category": "paraphrase", "query": "怎么让模型听懂复杂指令", "expected": ["expertise/prompt-engineering"]},
+    {"id": "zh-12", "category": "paraphrase", "query": "手机断网时操作怎么不丢", "expected": ["projects/mobile-offline"]},
+
+    {"id": "en-01", "category": "cross_lang", "query": "candidate generation with user and item vectors", "expected": ["projects/recsys-tower"]},
+    {"id": "en-02", "category": "cross_lang", "query": "prevent model memorizing data generalization decline", "expected": ["expertise/overfitting-guard"]},
+    {"id": "en-03", "category": "cross_lang", "query": "switch relational store without downtime rollback script", "expected": ["projects/db-migration"]},
+    {"id": "en-04", "category": "cross_lang", "query": "timing attack protection and refuse startup without credentials", "expected": ["projects/http-auth"]},
+    {"id": "en-05", "category": "cross_lang", "query": "multiple processes writing conflict wait strategy mutex", "expected": ["expertise/sqlite-concurrency"]},
+    {"id": "en-06", "category": "cross_lang", "query": "visual hierarchy contrast keyboard support reduce decorative effects", "expected": ["projects/frontend-quality"]},
+    {"id": "en-07", "category": "cross_lang", "query": "what to check when inspecting pull request for edge cases", "expected": ["expertise/code-review-checklist"]},
+    {"id": "en-08", "category": "cross_lang", "query": "evaluate search quality with labeled query set and human sampling", "expected": ["projects/llm-eval"]},
+    {"id": "en-09", "category": "cross_lang", "query": "feature branching and rebasing before merging with clear messages", "expected": ["expertise/git-workflow"]},
+    {"id": "en-10", "category": "cross_lang", "query": "collect latency percentiles error rate and tune alarm thresholds", "expected": ["projects/monitoring-alert"]},
+    {"id": "en-11", "category": "cross_lang", "query": "write instructions with role constraints and few shot examples", "expected": ["expertise/prompt-engineering"]},
+    {"id": "en-12", "category": "cross_lang", "query": "weak network local queue replay optimistic update conflict resolution", "expected": ["projects/mobile-offline"]},
+
+    {"id": "kw-01", "category": "keyword", "query": "双塔", "expected": ["projects/recsys-tower"]},
+    {"id": "kw-02", "category": "keyword", "query": "Dropout", "expected": ["expertise/overfitting-guard"]},
+    {"id": "kw-03", "category": "keyword", "query": "PostgreSQL", "expected": ["projects/db-migration"]},
+    {"id": "kw-04", "category": "keyword", "query": "401", "expected": ["projects/http-auth"]},
+    {"id": "kw-05", "category": "keyword", "query": "BEGIN IMMEDIATE", "expected": ["expertise/sqlite-concurrency"]},
+    {"id": "kw-06", "category": "keyword", "query": "可访问性", "expected": ["projects/frontend-quality"]},
+    {"id": "kw-07", "category": "keyword", "query": "边界条件", "expected": ["expertise/code-review-checklist"]},
+    {"id": "kw-08", "category": "keyword", "query": "Recall@5", "expected": ["projects/llm-eval"]},
+    {"id": "kw-09", "category": "keyword", "query": "rebase", "expected": ["expertise/git-workflow"]},
+    {"id": "kw-10", "category": "keyword", "query": "分位数", "expected": ["projects/monitoring-alert"]},
+    {"id": "kw-11", "category": "keyword", "query": "输出格式", "expected": ["expertise/prompt-engineering"]},
+    {"id": "kw-12", "category": "keyword", "query": "幂等键", "expected": ["projects/mobile-offline"]},
+
+    {"id": "cjk-01", "category": "cjk", "query": "向量", "expected": ["projects/recsys-tower"]},
+    {"id": "cjk-02", "category": "cjk", "query": "早停", "expected": ["expertise/overfitting-guard"]},
+    {"id": "cjk-03", "category": "cjk", "query": "双写", "expected": ["projects/db-migration"]},
+    {"id": "cjk-04", "category": "cjk", "query": "令牌", "expected": ["projects/http-auth"]},
+    {"id": "cjk-05", "category": "cjk", "query": "写锁", "expected": ["expertise/sqlite-concurrency"]},
+    {"id": "cjk-06", "category": "cjk", "query": "视觉层级", "expected": ["projects/frontend-quality"]},
+    {"id": "cjk-07", "category": "cjk", "query": "异常路径", "expected": ["expertise/code-review-checklist"]},
+    {"id": "cjk-08", "category": "cjk", "query": "人工复核", "expected": ["projects/llm-eval"]},
+    {"id": "cjk-09", "category": "cjk", "query": "特性分支", "expected": ["expertise/git-workflow"]},
+    {"id": "cjk-10", "category": "cjk", "query": "错误率", "expected": ["projects/monitoring-alert"]},
+    {"id": "cjk-11", "category": "cjk", "query": "少样本", "expected": ["expertise/prompt-engineering"]},
+    {"id": "cjk-12", "category": "cjk", "query": "乐观更新", "expected": ["projects/mobile-offline"]}
+  ]
+}

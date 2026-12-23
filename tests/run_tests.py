@@ -4,6 +4,7 @@ Usage:
     python -m tests.run_tests      # from repo root (preferred)
     python tests/run_tests.py      # also works
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,9 +19,15 @@ def run(name: str) -> bool:
     print(f"\n{'='*50}")
     print(f"  {name}")
     print(f"{'='*50}\n")
+    # Isolate test runs from a developer's configured embedding provider:
+    # existing FTS regression tests assume the zero-dependency pure-FTS default.
+    # tests.test_hybrid_search sets its own ENSOUL_EMBEDDING_* per subtest.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("ENSOUL_EMBEDDING_")}
     result = subprocess.run(
         [sys.executable, "-m", name],
         cwd=_REPO_ROOT,
+        env=env,
     )
     return result.returncode == 0
 
@@ -31,6 +38,7 @@ def main() -> None:
     # 新用户 clone 后没有该 agent 会挂;它对维护者仍有价值,单独跑即可。
     tests = [
         "tests.test_search",         # H1/H7 检索回归(FTS5 + persona 排除)
+        "tests.test_hybrid_search",  # P0 混合检索(可选 embedding + RRF + 降级)
         "tests.test_mcp_live",       # MCP 壳层(8 工具)
         "tests.test_http_live",      # HTTP transport + Bearer 鉴权(SIL-7/D11)
         "tests.test_users",           # 多租户:用户表 + tenant 隔离(SIL-8/D12)

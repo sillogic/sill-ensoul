@@ -95,7 +95,7 @@ After install, `sill-ensoul-init` provides a few maintenance commands:
 | `sill-ensoul-init --print-shell` | Print the CLI-agnostic shell for manual append to a CLI instruction file. |
 | `sill-ensoul-init --sync-shell` | Auto-update sill-ensoul shell segments in supported CLI instruction files (Claude Code, Zcode, Codex, OpenCode, pi). |
 | `sill-ensoul-admin user create \| list \| revoke \| reset` | Remote-only: create / list / revoke / reset tenant users and write a ready-to-paste onboarding card (URL + token + per-CLI section). |
-| `sill-ensoul-init --rebuild-index` | Rebuild the SQLite FTS index for every agent from the `.md` source of truth. |
+| `sill-ensoul-init --rebuild-index` | Rebuild the SQLite FTS index for every agent from the `.md` source of truth (also refreshes embeddings when configured). |
 | `sill-ensoul-init --version` | Print the installed package version (for upgrade checks). |
 
 Supported CLI instruction files are detected automatically; only the ones that exist and already contain sill-ensoul markers are updated.
@@ -140,6 +140,8 @@ detection, verification, what-not-to-do) is [UPGRADE.md](UPGRADE.md) — say
 
 **About the `.fts/index.db` file**: Each agent bundle has a local SQLite FTS5 index that caches metadata and accelerates search. It is derived data — the `.md` files are always the source of truth. You can delete `.fts/` at any time; it will be rebuilt on demand. SQLite is part of Python's standard library, so there is no extra install and no separate database process.
 
+**Optional hybrid retrieval (P0, off by default)**: configure an OpenAI-compatible embedding endpoint (or local Ollama's `/v1/embeddings`) and `wiki_search` fuses FTS5 BM25 with vector recall via RRF (k=60). With no URL/model configured, behavior is pure FTS5 — exactly as before, no network calls, no extra dependencies. Set `ENSOUL_EMBEDDING_URL` (base URL, e.g. `http://localhost:11434/v1`) and `ENSOUL_EMBEDDING_MODEL`; optionally `ENSOUL_EMBEDDING_KEY` (Bearer) and `ENSOUL_EMBEDDING_TIMEOUT` (default ~5s). Vectors are cached in the derived `.fts/index.db` and recomputed lazily; `sill-ensoul-init --rebuild-index` batch-fills them. Privacy: text is only sent when you explicitly configure a URL.
+
 Core loop: **wake** (load persona + knowledge map) → **recall** (search relevant experience) → **cite** (reference real memory with concept_id) → **distill** (new experience, written directly with a heads-up). Memory persists across projects and sessions.
 
 ---
@@ -152,7 +154,7 @@ Core loop: **wake** (load persona + knowledge map) → **recall** (search releva
 | `create_agent` | Create an ensouler (dir + persona + index + log template) |
 | `delete_agent` | Delete an ensouler (irreversible, confirm first) |
 | `agent_index` | Wake/switch ensouler (persona + knowledge map) |
-| `wiki_search` | Full-text search an ensouler's experience (FTS5 + BM25, with CJK segmentation) |
+| `wiki_search` | Search an ensouler's experience (FTS5 + BM25 with CJK segmentation; optional hybrid vector recall when an embedding endpoint is configured) |
 | `wiki_read` | Read a concept's details |
 | `wiki_write_concept` | Distill new experience (type required) |
 | `wiki_append_log` | Log a change |

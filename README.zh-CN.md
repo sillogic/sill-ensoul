@@ -95,7 +95,7 @@ sill-ensoul-init               # 建全局 KB + 默认 agent alter-ego
 | `sill-ensoul-init --print-shell` | 打印 CLI 无关的薄壳内容，供手动追加到 CLI 指令文件。 |
 | `sill-ensoul-init --sync-shell` | 自动更新已支持 CLI 指令文件里的 sill-ensoul 薄壳段（Claude Code、Zcode、Codex、OpenCode、pi）。 |
 | `sill-ensoul-admin user create \| list \| revoke \| reset` | 仅远程部署：创建 / 列出 / 吊销 / 重置租户用户，并生成可直接转发的接入卡（URL + token + 分 CLI 小节）。 |
-| `sill-ensoul-init --rebuild-index` | 为每个 agent 从 `.md` 权威源重建 SQLite FTS 索引。 |
+| `sill-ensoul-init --rebuild-index` | 为每个 agent 从 `.md` 权威源重建 SQLite FTS 索引（已配置 embedding 时一并批量补嵌入）。 |
 | `sill-ensoul-init --version` | 打印已安装包版本（升级前检查用）。 |
 
 已支持的 CLI 指令文件会自动检测；只更新存在且已包含 sill-ensoul 定界标记的文件。
@@ -136,6 +136,8 @@ sill-ensoul-init --sync-shell                                     # 刷新 CLI �
 
 **关于 `.fts/index.db` 文件**：每个 agent bundle 都有一个本地 SQLite FTS5 索引，用于缓存元数据并加速检索。它是**派生数据**——`.md` 文件永远是唯一权威源。你可以随时删除 `.fts/`，它会在需要时自动重建。SQLite 是 Python 标准库的一部分，不需要额外安装，也没有独立数据库进程。
 
+**可选混合检索（P0，默认关闭）**：配置 OpenAI 兼容的 embedding 端点（或本地 Ollama 的 `/v1/embeddings`）后，`wiki_search` 会把 FTS5 BM25 与向量召回用 RRF（k=60）融合。不配 URL/model 时仍是纯 FTS5，行为与之前完全一致（不发网络请求、零额外依赖）。设置 `ENSOUL_EMBEDDING_URL`（服务基址，如 `http://localhost:11434/v1`）和 `ENSOUL_EMBEDDING_MODEL`；可选 `ENSOUL_EMBEDDING_KEY`（Bearer）与 `ENSOUL_EMBEDDING_TIMEOUT`（默认约 5s）。向量缓存在派生的 `.fts/index.db` 里，缺失时惰性重算；`sill-ensoul-init --rebuild-index` 可批量补嵌入。隐私：只有显式配置了 URL 才会把文本发出去。
+
 核心循环：**唤醒**（加载 persona + 知识地图）→ **召回**（检索相关经验）→ **引用**（带 concept_id 引用真实记忆）→ **沉淀**（提炼新经验，直接写入并告知）→ 跨项目/会话留存。
 
 ---
@@ -148,7 +150,7 @@ sill-ensoul-init --sync-shell                                     # 刷新 CLI �
 | `create_agent` | 新建 ensouler（目录 + persona + index + log 模板） |
 | `delete_agent` | 删除 ensouler（不可逆，需确认） |
 | `agent_index` | 唤醒/切换 ensouler（persona + 知识地图） |
-| `wiki_search` | 全文检索某 ensouler 的经验（FTS5 + BM25，支持中文） |
+| `wiki_search` | 检索某 ensouler 的经验（FTS5 + BM25，支持中文；配置 embedding 端点后可选混合向量召回） |
 | `wiki_read` | 读某条经验的细节 |
 | `wiki_write_concept` | 沉淀新经验（type 必填） |
 | `wiki_append_log` | 记一笔变更 |

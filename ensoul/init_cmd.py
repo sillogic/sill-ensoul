@@ -220,7 +220,10 @@ def rebuild_indices() -> int:
         agent_id = a["agent_id"]
         try:
             result = rebuild_index(agent_id)
-            print(f"  [done] {agent_id}: {result['indexed_concepts']} concepts indexed")
+            msg = f"{result['indexed_concepts']} concepts indexed"
+            if result.get("embedded_concepts"):
+                msg += f", {result['embedded_concepts']} embedded"
+            print(f"  [done] {agent_id}: {msg}")
         except FileNotFoundError as e:
             print(f"  [skip] {agent_id}: {e}")
 
@@ -308,7 +311,7 @@ def main() -> int:
     parser.add_argument(
         "--rebuild-index",
         action="store_true",
-        help="Rebuild the FTS index for all agents.",
+        help="Rebuild the FTS index for all agents (also refreshes embeddings when configured).",
     )
     parser.add_argument(
         "--version",
