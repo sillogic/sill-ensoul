@@ -122,7 +122,7 @@ sill-ensoul-init --sync-shell                                     # 刷新 CLI �
 ```
   Claude Code / Codex / zcode / Cursor   ← 推理发生在各 CLI 的模型供应商，不锁死
            |  加载 persona + wiki 切片（薄壳：AGENTS.md / CLAUDE.md）
-        sill-ensoul-mcp（MCP server，8 个工具，读写检索）
+        sill-ensoul-mcp（MCP server，9 个工具，读写检索）
            |  读写
   knowledge/agents/<id>/   ← 每个 ensouler 一个 OKF bundle（markdown 文件）
   knowledge/agents/<id>/.fts/index.db   ← 本地 SQLite FTS5 索引，由 .md 文件派生
@@ -142,7 +142,7 @@ sill-ensoul-init --sync-shell                                     # 刷新 CLI �
 
 ---
 
-## 8 个工具
+## 9 个工具
 
 | 工具 | 作用 |
 |---|---|
@@ -153,6 +153,7 @@ sill-ensoul-init --sync-shell                                     # 刷新 CLI �
 | `wiki_search` | 检索某 ensouler 的经验（FTS5 + BM25，支持中文；配置 embedding 端点后可选混合向量召回） |
 | `wiki_read` | 读某条经验的细节 |
 | `wiki_write_concept` | 沉淀新经验（type 必填） |
+| `wiki_delete_concept` | 把一条 concept 移到 `.trash/`（可恢复）并从索引移除；保留文件与路径穿越会被拒 |
 | `wiki_append_log` | 记一笔变更 |
 
 > 多 ensouler 协作不需要专门工具：任何 agent 都能用 `wiki_write_concept(agent_id=...)` 操作**其他** agent 的记忆——编排者直接读写（见 [docs/ROADMAP.md](docs/ROADMAP.md) D6）。
@@ -161,7 +162,7 @@ sill-ensoul-init --sync-shell                                     # 刷新 CLI �
 
 ## 远程部署（HTTP server）
 
-把**同一套 8 个工具**以 Streamable HTTP MCP server 形式跑在任何机器上（VPS / 家用服务器 /
+把**同一套 9 个工具**以 Streamable HTTP MCP server 形式跑在任何机器上（VPS / 家用服务器 /
 tailnet），让多台机器共享**同一份**记忆。每个请求都被静态 **Bearer token** 门禁拦住
 （SIL-7 / D11）——当前单租户，预留「身份 → KB 根」映射口子供未来多租户。
 
@@ -204,7 +205,7 @@ python -m tests.run_tests
 | 测试 | 验什么 |
 |---|---|
 | `test_search` | FTS5 检索 + persona 排除（11 项回归） |
-| `test_mcp_live` | MCP 壳层（8 工具，走真实 stdio） |
+| `test_mcp_live` | MCP 壳层（9 工具，走真实 stdio） |
 | `test_http_live` | HTTP transport + Bearer 鉴权（fail-closed、401 门禁、真实 uvicorn 端到端） |
 | `test_cross_project` | 跨项目记忆留存（端到端） |
 

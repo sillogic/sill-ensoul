@@ -22,7 +22,7 @@
 
 ## 本文件做什么 / 不做什么
 
-- **做**：把本 CLI 的 sill-ensoul MCP 注册指向远程服务器（8 个工具：list_agents / agent_index / wiki_* 等通过远程连接可用）。
+- **做**：把本 CLI 的 sill-ensoul MCP 注册指向远程服务器（9 个工具：list_agents / agent_index / wiki_* 等通过远程连接可用）。
 - **不做**：不安装本地 Python 包、不建本地知识库（KB）、不创建 `alter-ego` 分身——**记忆和分身都在服务端 KB 里**，本机不产生本地副本。
 
 ## 目标服务器（已确认可连）

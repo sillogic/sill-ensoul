@@ -85,7 +85,7 @@
 ```
   Claude Code / Codex / zcode / Cursor   ← 推理在各自 CLI 的模型供应商，不锁死
            |  加载 persona + wiki 切片（薄壳：AGENTS.md / CLAUDE.md）
-        sill-ensoul-mcp (MCP server, 8 工具, 读写检索)
+        sill-ensoul-mcp (MCP server, 9 工具, 读写检索)
            |  读写
   knowledge/agents/<id>/   ← 每个 ensouler 一个 OKF bundle（markdown 文件）
 ```
@@ -112,7 +112,7 @@
 
 ### 4.2 引擎层：MCP server 工具集
 
-> 落地后的实际工具集（8 个，见 `ensoul/server.py`）。早期草案曾列 `comm.*`/`boundary.*` 等 Phase 2 工具，**这些已随 D6 废弃自治协商而删除**——多 agent 协作改走编排者模式（任何 agent 用 `wiki_write_concept(agent_id=...)` 直接操作他人记忆），不需要专门工具。
+> 落地后的实际工具集（9 个，见 `ensoul/server.py`）。早期草案曾列 `comm.*`/`boundary.*` 等 Phase 2 工具，**这些已随 D6 废弃自治协商而删除**——多 agent 协作改走编排者模式（任何 agent 用 `wiki_write_concept(agent_id=...)` 直接操作他人记忆），不需要专门工具。
 
 ```
 list_agents()                              # 列出所有 ensouler
@@ -122,6 +122,7 @@ agent_index(agent_id)                      # 唤醒/切换：persona 预览 + �
 wiki_search(agent_id, query, limit)        # FTS5 + BM25 全文检索（CJK 按字分词）
 wiki_read(agent_id, concept_id)            # 读一条 concept
 wiki_write_concept(agent_id, ...)          # 沉淀新经验（type 必填）
+wiki_delete_concept(agent_id, concept_id)  # 移到 .trash/（可恢复）并从索引移除
 wiki_append_log(agent_id, action, detail)  # 记一笔变更到 log.md
 ```
 
@@ -167,7 +168,7 @@ wiki_append_log(agent_id, action, detail)  # 记一笔变更到 log.md
 ## 7. 落地路线图
 
 - **Phase 0 — 单 agent 文件 Wiki**：定一个 `algo-engineer` 的目录结构 + `AGENT.md`，用纯 Markdown + grep 验证"带经验进新项目"跑得通。先不上 MCP，证明价值。✅ 已完成
-- **Phase 1 — MCP server（核心）**：实现 `wiki_search/read/write_concept` + `agent_index`（SQLite FTS5）。在各 CLI 里挂上这个 MCP，把薄壳放进各自的指令文件。✅ 已完成（8 个工具，见 `ensoul/server.py`）
+- **Phase 1 — MCP server（核心）**：实现 `wiki_search/read/write_concept` + `agent_index`（SQLite FTS5）。在各 CLI 里挂上这个 MCP，把薄壳放进各自的指令文件。✅ 已完成（9 个工具，见 `ensoul/server.py`）
 - ~~**Phase 2 — 多 agent + 黑板**~~：~~加 `shared/registry.json` + `boundary.scan()` + `comm.*`~~ **已废弃**，改走编排者模式（D6），不需要自治协商基础设施。
 - **Phase 3 — 按需升级**：关系/时序真的复杂了再上 graphiti 做知识图谱。~~加 sleeptime 后台整理流程~~ → **sleeptime 全自动蒸馏经评估否决**（见下）。
 

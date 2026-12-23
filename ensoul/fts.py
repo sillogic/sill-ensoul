@@ -256,6 +256,18 @@ def clear_index(agent_dir: Path) -> None:
     conn.commit()
 
 
+def delete_document(agent_dir: Path, concept_id: str) -> None:
+    """Remove one concept from the FTS table, meta cache and all embeddings.
+
+    Used by okf.delete_concept (P1) so a trashed concept disappears from
+    search immediately, without waiting for the next incremental sync."""
+    conn = _connect(agent_dir)
+    conn.execute("DELETE FROM concepts WHERE concept_id = ?", (concept_id,))
+    conn.execute("DELETE FROM meta WHERE concept_id = ?", (concept_id,))
+    conn.execute("DELETE FROM embeddings WHERE concept_id = ?", (concept_id,))
+    conn.commit()
+
+
 def get_meta(agent_dir: Path, concept_id: str) -> dict | None:
     """Return cached metadata for a single concept, or None if not indexed."""
     conn = _connect(agent_dir)
@@ -516,6 +528,32 @@ def delete_embeddings(agent_dir: Path, concept_id: str) -> None:
     conn = _connect(agent_dir)
     conn.execute("DELETE FROM embeddings WHERE concept_id = ?", (concept_id,))
     conn.commit()
+
+
+def cached_embeddings(agent_dir: Path, model: str) -> dict[str, dict]:
+    """All cached vectors for `model`, keyed by concept_id (NO meta join).
+
+    Used by the P1 write-time dedup check, which runs right after a concept is
+    written but before it is indexed into `meta`; all_embeddings() joins meta
+    and would therefore hide freshly written concepts. Each value is
+    {content_hash, vec}; rows with malformed dim/blob are skipped."""
+    conn = _connect(agent_dir)
+    rows = conn.execute(
+        "SELECT concept_id, dim, content_hash, vec FROM embeddings "
+        "WHERE model = ?", (model,)).fetchall()
+    out: dict[str, dict] = {}
+    for r in rows:
+        dim = r["dim"]
+        blob = r["vec"]
+        if not isinstance(dim, int) or dim <= 0 or len(blob) != dim * 4:
+            continue
+        try:
+            vec = unpack_vector(blob, dim)
+        except Exception:
+            continue
+        out[r["concept_id"]] = {"content_hash": r["content_hash"],
+                                 "vec": vec}
+    return out
 
 
 def all_embeddings(agent_dir: Path, model: str) -> list[dict]:

@@ -56,6 +56,7 @@
 
 - 边干边发现需要某条历史经验时，主动 `wiki_search` / `wiki_read`。
 - **回答专业问题时，优先引用读到的真实经验条目**（带上 concept_id 或标题），而不是凭空编。如果检索没命中相关经验，明确说"我的记忆里没有相关记录"，不要假装有。
+- **搜到 `status: superseded` 的条目不直接引用**：如果检索命中或读到的 concept 的 frontmatter 带 `status: superseded`，不要把它当现行结论引用；按 `superseded_by` 转读新条目（`wiki_read(agent_id, superseded_by)`）。
 - 这保证你"带着经验"是可验证的——用户能追溯你引用的是哪条。
 
 ### 2.1 查询项目/经验（用户问"你做过哪些项目""某项目的经验"）
@@ -142,6 +143,7 @@
 1. **先查重**：`wiki_search(agent_id, query="<主题关键词>")` 看有没有同主题的已有 concept。
    - 有 → 更新该 concept 的 body（不要新建重复条目）。
    - 没有 → 新建。
+   - 写入后若返回 `warnings`（近似已有概念），按提示合并到已有条目或改写标题/内容（非阻断提示，写入已成功）。
 2. 把经验提炼成结构化草稿（不是会话原文）：
    - `type`（Project / Reference / Playbook 之一）
    - 拟用的 `concept_id`（`projects/<项目名>` 或 `expertise/<主题>`）
@@ -174,6 +176,7 @@
 - `type` 必填（OKF 规约），常用值：`Project`（项目经验）、`Reference`（通用经验/方法论）、`Playbook`（SOP/检查清单）。
 - `concept_id` 用路径式：`projects/<项目名>` 或 `expertise/<主题>`。
 - **放哪的判断标准见 §4.6**。
+- **更新旧结论时标 superseded**：用 `wiki_write_concept` 更新旧条目的 frontmatter，写入 `status: superseded` + `superseded_by: <新 concept_id>`（经 `extra_json` 传这两个字段）；不删旧条目。
 - 写完 `wiki_write_concept` 必须配套 `wiki_append_log`，留下变更痕迹。
 
 > 这种"自动 + 事后告知"是**纯文档驱动**的——没有后台代码监听会话，规则就在本文档里，agent 读到就照做。可靠性来自：① §4.1 触发条件明确可判定；② §4.4 body 只写蒸馏的写入纪律；③ 事后告知 + 用户否决权。
@@ -230,7 +233,7 @@
 
 ---
 
-## 6. 工具速查（8 个，跨 CLI 名称一致）
+## 6. 工具速查（9 个，跨 CLI 名称一致）
 
 | 工具 | 何时用 |
 |---|---|
@@ -241,6 +244,7 @@
 | `wiki_search` | 按关键词检索某 ensouler 的经验（BM25） |
 | `wiki_read` | 读某条 concept 的细节 |
 | `wiki_write_concept` | 沉淀新经验（type 必填） |
+| `wiki_delete_concept` | 把一条 concept 移到 `.trash/`（可恢复）并从索引移除；保留文件/路径穿越被拒 |
 | `wiki_append_log` | 记一笔变更 |
 
 > 多 agent 协作不需要专门工具：`wiki_*` 的 `agent_id` 参数可指向**任何** agent。唤醒 A 时，可直接 `wiki_write_concept(agent_id="B", ...)` 写 B 的记忆、`wiki_read(agent_id="B", ...)` 读 B——编排者直接操作，无需自治协商层（见 docs/ROADMAP.md D6）。

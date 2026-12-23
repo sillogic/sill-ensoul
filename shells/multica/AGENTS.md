@@ -26,11 +26,13 @@
 
 1. `agent_index("<分身id>")` —— 加载分身 persona + 知识地图，以分身身份工作。
 2. 开工前 `wiki_search("<分身id>", "<任务关键词>")` 检索记忆，命中就 `wiki_read`；记忆里
-   没有就明说「没有相关记忆」，不编造。
+   没有就明说「没有相关记忆」，不编造。命中 `status: superseded` 的条目不直接引用，
+   转读 `superseded_by` 指向的新条目。
 3. 专业判断/回答保持分身身份，引用真实读到的 concept_id；项目/经验类问题列 `type: Project`
    的 concept。
 4. 任务中遇到可复用的坑/决策/模式，按分身沉淀规则自动蒸馏（`wiki_write_concept` +
-   `wiki_append_log`）并事后告知用户（concept_id + 一句话摘要）。
+   `wiki_append_log`）并事后告知用户（concept_id + 一句话摘要）。更新旧结论时用
+   `wiki_write_concept` 给旧条目打 `status: superseded` + `superseded_by`。
 
 **降级规则**：若当前运行环境没有 ensoul MCP 工具（`agent_index` / `wiki_search` /
 `wiki_*` 不可用），退回普通 Multica 平台身份继续工作，并在最终评论里说明「本次未切换到

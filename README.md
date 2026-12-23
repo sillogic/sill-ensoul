@@ -126,7 +126,7 @@ detection, verification, what-not-to-do) is [UPGRADE.md](UPGRADE.md) — say
 ```
   Claude Code / Codex / zcode / Cursor   ← inference runs in each CLI's model vendor, not locked
            |  load persona + wiki slice (thin shell: AGENTS.md / CLAUDE.md)
-        sill-ensoul-mcp (MCP server, 8 tools, read/write/search)
+        sill-ensoul-mcp (MCP server, 9 tools, read/write/search)
            |  read/write
   knowledge/agents/<id>/   ← one OKF bundle per ensouler (markdown files)
   knowledge/agents/<id>/.fts/index.db   ← local SQLite FTS5 index, derived from the .md files
@@ -146,7 +146,7 @@ Core loop: **wake** (load persona + knowledge map) → **recall** (search releva
 
 ---
 
-## 8 Tools
+## 9 Tools
 
 | Tool | Purpose |
 |---|---|
@@ -157,6 +157,7 @@ Core loop: **wake** (load persona + knowledge map) → **recall** (search releva
 | `wiki_search` | Search an ensouler's experience (FTS5 + BM25 with CJK segmentation; optional hybrid vector recall when an embedding endpoint is configured) |
 | `wiki_read` | Read a concept's details |
 | `wiki_write_concept` | Distill new experience (type required) |
+| `wiki_delete_concept` | Move a concept to `.trash/` (recoverable) and remove it from the index; reserved/persona files and path traversal are refused |
 | `wiki_append_log` | Log a change |
 
 > Multi-ensouler collaboration needs no dedicated tools: any agent can use `wiki_write_concept(agent_id=...)` to operate on **another** agent's memory — orchestrator reads/writes directly (see [docs/ROADMAP.md](docs/ROADMAP.md) D6).
@@ -165,7 +166,7 @@ Core loop: **wake** (load persona + knowledge map) → **recall** (search releva
 
 ## Remote deployment (HTTP server)
 
-Run the **same 8 tools** as a Streamable HTTP MCP server on any machine (VPS / home server / tailnet) so multiple machines share **one** knowledge base. Every request is gated by a static **Bearer token** (SIL-7 / D11) — single-tenant today, with an identity→KB-root seam for future multi-tenancy.
+Run the **same 9 tools** as a Streamable HTTP MCP server on any machine (VPS / home server / tailnet) so multiple machines share **one** knowledge base. Every request is gated by a static **Bearer token** (SIL-7 / D11) — single-tenant today, with an identity→KB-root seam for future multi-tenancy.
 
 ```bash
 pip install "sill-ensoul[http] @ git+https://github.com/sillogic/sill-ensoul.git"   # not on PyPI yet
@@ -238,7 +239,7 @@ Four release tests, all green = core loop works (each builds its own temp KB, ru
 | Test | Verifies |
 |---|---|
 | `test_search` | FTS5 search + persona exclusion (11 regressions) |
-| `test_mcp_live` | MCP shell layer (8 tools, real stdio) |
+| `test_mcp_live` | MCP shell layer (9 tools, real stdio) |
 | `test_http_live` | HTTP transport + Bearer auth (fail-closed, 401 gate, real uvicorn e2e) |
 | `test_cross_project` | Cross-project memory retention (end-to-end) |
 

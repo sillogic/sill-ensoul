@@ -16,6 +16,8 @@ Storage model:
 from __future__ import annotations
 
 import contextvars
+import difflib
+import math
 import os
 import re
 import socket
@@ -36,6 +38,10 @@ RESERVED = {"index.md", "log.md"}  # OKF SPEC 3.1 - never concept documents.
 # (H7). Persona is still surfaced via agent_index() -> persona_preview.
 EXTRA_NON_CONCEPT = {"agent.md"}
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
+
+# P1 write-time dedup warnings: non-blocking hints returned by write_concept.
+_TITLE_SIMILARITY_THRESHOLD = 0.75
+_EMBEDDING_SIMILARITY_THRESHOLD = 0.85
 
 
 def _default_kb_root() -> Path:
@@ -322,6 +328,10 @@ def _iter_concepts(agent_id: str):
         # (agent.md) is persona. Neither is a retrievable knowledge concept.
         if p.name.lower() in RESERVED or p.name.lower() in EXTRA_NON_CONCEPT:
             continue
+        # Deleted concepts live under .trash/ and must never re-enter the
+        # concept listing / search index.
+        if ".trash" in p.relative_to(base).parts:
+            continue
         yield p
 
 
@@ -329,16 +339,61 @@ def _concept_id_from_path(base: Path, path: Path) -> str:
     return path.relative_to(base).with_suffix("").as_posix()
 
 
-def read_concept(agent_id: str, concept_id: str) -> dict:
-    """concept_id uses '/' separators, no .md suffix (e.g. 'projects/recsys')."""
-    if ".." in concept_id.split("/"):
+def _concept_path(agent_id: str, concept_id: str) -> Path:
+    """Resolve a concept_id under the agent dir, rejecting traversal.
+
+    Aligned across read/write/delete: '/' is the only separator, no absolute
+    paths, no empty/'.'/'..' segments, and both '/' and '\\' are treated as
+    separators on Windows (so '..\\evil' cannot escape either). The resolved
+    path must stay inside the agent bundle."""
+    if not isinstance(concept_id, str) or not concept_id.strip():
         raise ValueError("invalid concept id")
-    f = _agent_dir(agent_id) / f"{concept_id}.md"
+    if "\\" in concept_id or concept_id.startswith("/") or ":" in concept_id:
+        raise ValueError("invalid concept id")
+    parts = concept_id.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("invalid concept id")
+    base = _agent_dir(agent_id)
+    path = base / f"{concept_id}.md"
+    try:
+        if not path.resolve().is_relative_to(base.resolve()):
+            raise ValueError("invalid concept id")
+    except OSError as e:
+        raise ValueError("invalid concept id") from e
+    return path
+
+
+def _superseded_fields(fm: dict) -> dict | None:
+    """Return {status, superseded_by} for a superseded concept, else None.
+
+    `status` / `superseded_by` are optional frontmatter fields (default =
+    active). Old concepts have no `status` and keep their exact prior shape."""
+    if not isinstance(fm, dict):
+        return None
+    status = fm.get("status")
+    if isinstance(status, str) and status.strip().lower() == "superseded":
+        by = fm.get("superseded_by")
+        return {"status": "superseded",
+                "superseded_by": str(by) if by is not None else None}
+    return None
+
+
+def read_concept(agent_id: str, concept_id: str) -> dict:
+    """concept_id uses '/' separators, no .md suffix (e.g. 'projects/recsys').
+
+    A superseded concept (frontmatter `status: superseded`) additionally
+    exposes top-level `status` and `superseded_by`; active concepts keep the
+    original shape."""
+    f = _concept_path(agent_id, concept_id)
     if not f.exists():
         raise FileNotFoundError(f"{agent_id}/{concept_id}")
     fm, body = parse_markdown(f.read_text(encoding="utf-8"))
-    return {"agent_id": agent_id, "concept_id": concept_id,
-            "frontmatter": fm, "body": body}
+    result = {"agent_id": agent_id, "concept_id": concept_id,
+              "frontmatter": fm, "body": body}
+    superseded = _superseded_fields(fm)
+    if superseded:
+        result.update(superseded)
+    return result
 
 
 def _sync_agent_index(agent_id: str) -> None:
@@ -411,8 +466,11 @@ def search(agent_id: str, query: str, limit: int = 5) -> list[dict]:
     concept files are read from disk. Persona (AGENT.md) and OKF reserved files
     are excluded (H7).
 
-    Output shape is unchanged: agent_id / concept_id / title / type / score /
-    snippet (top `limit`, deduped).
+    Output shape: agent_id / concept_id / title / type / score / snippet (top
+    `limit`, deduped). Superseded results (frontmatter `status: superseded`)
+    are demoted after active results in a stable partition applied AFTER
+    fusion, and carry extra `status` / `superseded_by` fields; active rows keep
+    the original shape (P1).
 
     Score semantics (IMPORTANT — the two modes are not comparable):
       - FTS-only (default, or when the embedding call fails): `score` is the
@@ -432,17 +490,21 @@ def search(agent_id: str, query: str, limit: int = 5) -> list[dict]:
     _sync_agent_index(agent_id)
 
     from . import fts
+    candidate_limit = max(4 * limit, 20)
     cfg = fts.embedding_config()
     if cfg is None:
         # Default: pure FTS5, byte-for-byte the pre-P0 behavior (plus the
-        # snippet fix, which is independent of embeddings).
-        hits = fts.search(base, query, limit=limit)
-        return [_format_hit(agent_id, base, h["concept_id"], h["score"], query)
+        # snippet fix, which is independent of embeddings). Fetch a candidate
+        # pool so superseded rows demoted after active ones do not crowd out
+        # active hits within `limit` (P1).
+        hits = fts.search(base, query, limit=candidate_limit)
+        rows = [_format_hit(agent_id, base, h["concept_id"], h["score"], query)
                 for h in hits]
+        return _partition_superseded(rows, limit)
 
     # Hybrid path (P0): FTS top max(4*limit, 20) + vector top same size,
-    # fused with RRF (k=60) and deduped to top `limit`.
-    candidate_limit = max(4 * limit, 20)
+    # fused with RRF (k=60) and deduped. Fuse a candidate pool, then apply the
+    # P1 active-first stable partition before slicing to `limit`.
     fts_hits = fts.search(base, query, limit=candidate_limit)
 
     # Embed the query. Any failure (not configured stays above; timeout /
@@ -451,8 +513,9 @@ def search(agent_id: str, query: str, limit: int = 5) -> list[dict]:
     try:
         query_vec = fts.embed_texts([query], cfg)[0]
     except Exception:
-        return [_format_hit(agent_id, base, h["concept_id"], h["score"], query)
-                for h in fts_hits[:limit]]
+        rows = [_format_hit(agent_id, base, h["concept_id"], h["score"], query)
+                for h in fts_hits]
+        return _partition_superseded(rows, limit)
 
     # Lazily embed at most 8 missing concepts per search (best effort).
     _backfill_embeddings(agent_id, base, cfg, expected_dim=len(query_vec),
@@ -460,9 +523,20 @@ def search(agent_id: str, query: str, limit: int = 5) -> list[dict]:
 
     vec_hits = fts.rank_by_vector(base, cfg["model"], query_vec, candidate_limit)
     fused = _rrf_fuse([h["concept_id"] for h in fts_hits],
-                      [v["concept_id"] for v in vec_hits], limit)
-    return [_format_hit(agent_id, base, cid, score, query)
+                      [v["concept_id"] for v in vec_hits], candidate_limit)
+    rows = [_format_hit(agent_id, base, cid, score, query)
             for cid, score in fused]
+    return _partition_superseded(rows, limit)
+
+
+def _partition_superseded(rows: list[dict], limit: int) -> list[dict]:
+    """Stable active-first partition: superseded results are demoted after
+    active ones (preserving each group's original order), then sliced to
+    `limit`. Applied after RRF fusion so vectors/FTS cannot push a superseded
+    entry ahead of an active one. Active rows are untouched."""
+    active = [r for r in rows if r.get("status") != "superseded"]
+    superseded = [r for r in rows if r.get("status") == "superseded"]
+    return (active + superseded)[:limit]
 
 
 # RRF constant (Cormack et al. 2009): score = sum(1/(k+rank)). Larger k =
@@ -556,11 +630,14 @@ def _format_hit(agent_id: str, base: Path, concept_id: str, score: float,
     literal query term in the body) fall back to the start of the body."""
     from . import fts
     meta = fts.get_meta(base, concept_id) or {}
+    fm: dict = {}
     try:
-        body = read_concept(agent_id, concept_id)["body"]
+        concept = read_concept(agent_id, concept_id)
+        body = concept["body"]
+        fm = concept.get("frontmatter") or {}
     except Exception:
         body = meta.get("body_preview", "") or ""
-    return {
+    row = {
         "agent_id": agent_id,
         "concept_id": concept_id,
         "title": meta.get("title") or concept_id,
@@ -568,29 +645,35 @@ def _format_hit(agent_id: str, base: Path, concept_id: str, score: float,
         "score": round(score, 4),
         "snippet": _snippet(body, query.split()),
     }
+    superseded = _superseded_fields(fm)
+    if superseded:
+        row.update(superseded)
+    return row
 
 
 def _embed_concept_best_effort(agent_id: str, concept_id: str, title,
-                               description, tags_text: str, body: str) -> None:
+                               description, tags_text: str, body: str):
     """Embed one concept synchronously, best effort (P0 write path).
 
     No-op when embeddings are not configured (zero-dependency default).
     Swallows every error: writes must succeed even if the provider is down or
-    times out. A missing vector is lazily backfilled by the next search."""
+    times out. A missing vector is lazily backfilled by the next search.
+    Returns the stored vector on success (P1 dedup reuses it), else None."""
     from . import fts
     cfg = fts.embedding_config()
     if cfg is None:
-        return
+        return None
     text = fts.concept_embedding_text(title, description, tags_text, body)
     if not text:
-        return
+        return None
     base = _agent_dir(agent_id)
     try:
         vec = fts.embed_texts([text], cfg)[0]
         fts.store_embedding(base, concept_id, cfg["model"], vec,
                             fts.content_hash(text))
+        return vec
     except Exception:
-        return
+        return None
 
 
 def write_concept(agent_id: str, concept_id: str, type: str,
@@ -601,8 +684,7 @@ def write_concept(agent_id: str, concept_id: str, type: str,
     Writes atomically so a crash mid-write never leaves a half-written file."""
     if not type:
         raise ValueError("OKF requires a 'type' field")
-    if ".." in concept_id.split("/"):
-        raise ValueError("invalid concept id")
+    f = _concept_path(agent_id, concept_id)
     name = concept_id.rsplit("/", 1)[-1] + ".md"
     if name.lower() in RESERVED:
         raise ValueError(f"{name} is a reserved OKF filename")
@@ -621,7 +703,6 @@ def write_concept(agent_id: str, concept_id: str, type: str,
     # this to tell "which machine wrote this" from "which machine am I on".
     fm["machine"] = current_machine()
 
-    f = _agent_dir(agent_id) / f"{concept_id}.md"
     tags_text = " ".join(str(t) for t in (tags or []))
     # Lock serializes concurrent writers to the same concept (last-writer-wins
     # deterministically); the atomic write below still guards against torn
@@ -631,9 +712,170 @@ def write_concept(agent_id: str, concept_id: str, type: str,
         result = read_concept(agent_id, concept_id)
     # Best-effort embedding AFTER the atomic write and OUTSIDE the lock: a
     # down/slow provider must never block or fail the write (P0).
-    _embed_concept_best_effort(agent_id, concept_id, title, description,
-                               tags_text, body)
+    new_vec = _embed_concept_best_effort(agent_id, concept_id, title,
+                                          description, tags_text, body)
+    # P1: non-blocking dedup / lifecycle warnings. Detection failure is
+    # swallowed; a write always succeeds, and no warning => no extra key.
+    try:
+        warnings = _post_write_warnings(agent_id, concept_id, result, new_vec)
+    except Exception:
+        warnings = []
+    if warnings:
+        result["warnings"] = warnings
     return result
+
+
+def _normalize_title(title: str) -> str:
+    """Lowercase + strip whitespace/punctuation/symbols (keep letters/digits/
+    CJK) so '推荐系统 重构!' and '推荐系统重构' normalize equal."""
+    return "".join(ch for ch in (title or "").lower() if ch.isalnum())
+
+
+def _title_similarity(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float | None:
+    if not a or not b or len(a) != len(b):
+        return None
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na <= 0 or nb <= 0:
+        return None
+    return dot / (na * nb)
+
+
+def _post_write_warnings(agent_id: str, concept_id: str, result: dict,
+                         new_vec: list[float] | None) -> list[dict]:
+    """Build non-blocking warnings after a successful write (P1).
+
+    1. similar existing concept (title normalized-equality / SequenceMatcher
+       >= 0.75, or embedding cosine >= 0.85 when both vectors are available);
+    2. `status: superseded` with a `superseded_by` target that does not exist
+       yet (soft hint only — the target may be written later).
+    Never raises for detection problems (caller also guards)."""
+    from . import fts
+    base = _agent_dir(agent_id)
+    fm_new = result.get("frontmatter") or {}
+    new_title_norm = _normalize_title(str(fm_new.get("title") or ""))
+
+    others: dict[str, dict] = {}
+    for p in _iter_concepts(agent_id):
+        rel = _concept_id_from_path(base, p)
+        if rel == concept_id:
+            continue
+        try:
+            fm_o, body_o = parse_markdown(p.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        title_o = str(fm_o.get("title") or "")
+        others[rel] = {"title": title_o, "norm": _normalize_title(title_o),
+                       "fm": fm_o, "body": body_o}
+
+    details: dict[str, dict] = {}
+    if new_title_norm:
+        for cid, info in others.items():
+            if not info["norm"]:
+                continue
+            sim = _title_similarity(new_title_norm, info["norm"])
+            if sim >= _TITLE_SIMILARITY_THRESHOLD:
+                details[cid] = {
+                    "title": info["title"] or cid,
+                    "reasons": [f"title similarity {sim:.2f} >= "
+                                f"{_TITLE_SIMILARITY_THRESHOLD}"],
+                }
+
+    cfg = fts.embedding_config()
+    if cfg is not None and new_vec is not None:
+        cached = fts.cached_embeddings(base, cfg["model"])
+        for cid, info in others.items():
+            row = cached.get(cid)
+            if not row:
+                continue
+            fm_o = info["fm"]
+            tags_o = " ".join(str(t) for t in (fm_o.get("tags") or []))
+            expected_hash = fts.content_hash(fts.concept_embedding_text(
+                str(fm_o.get("title", "")), str(fm_o.get("description", "")),
+                tags_o, info["body"]))
+            if row.get("content_hash") != expected_hash:
+                continue
+            cos = _cosine_similarity(new_vec, row.get("vec") or [])
+            if cos is not None and cos >= _EMBEDDING_SIMILARITY_THRESHOLD:
+                entry = details.setdefault(
+                    cid, {"title": info["title"] or cid, "reasons": []})
+                entry["reasons"].append(
+                    f"embedding cosine {cos:.2f} >= "
+                    f"{_EMBEDDING_SIMILARITY_THRESHOLD}")
+
+    warnings = [
+        {"kind": "similar_exists", "concept_id": cid,
+         "title": details[cid]["title"],
+         "reason": "; ".join(details[cid]["reasons"])}
+        for cid in sorted(details)
+    ]
+
+    superseded = _superseded_fields(fm_new)
+    if superseded and superseded.get("superseded_by"):
+        target = superseded["superseded_by"]
+        exists = False
+        try:
+            exists = _concept_path(agent_id, target).exists()
+        except ValueError:
+            exists = False
+        if not exists:
+            warnings.append({
+                "kind": "superseded_by_missing",
+                "concept_id": concept_id,
+                "superseded_by": target,
+                "reason": f"superseded_by '{target}' does not exist yet",
+            })
+    return warnings
+
+
+def delete_concept(agent_id: str, concept_id: str) -> dict:
+    """Move a concept file to <agent_dir>/.trash/<concept_id>.<UTC ts>.md and
+    drop it from the derived index (FTS/meta/embeddings).
+
+    Recoverable (not an unlink); refuses reserved OKF files, the persona file,
+    and any path traversal. Raises FileNotFoundError when the concept does not
+    exist (same error style as read_concept)."""
+    path = _concept_path(agent_id, concept_id)
+    name = concept_id.rsplit("/", 1)[-1] + ".md"
+    if name.lower() in RESERVED:
+        raise ValueError(f"{name} is a reserved OKF filename")
+    if name.lower() in EXTRA_NON_CONCEPT:
+        raise ValueError(f"{name} is the persona file; cannot delete it as a concept")
+    agent_dir = _agent_dir(agent_id)
+    if not path.exists():
+        raise FileNotFoundError(f"concept '{agent_id}/{concept_id}' not found")
+
+    trash_dir = agent_dir / ".trash"
+    with _agent_lock(agent_id):
+        if not path.exists():
+            raise FileNotFoundError(f"concept '{agent_id}/{concept_id}' not found")
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        target = trash_dir / f"{concept_id}.{ts}.md"
+        n = 1
+        while target.exists():
+            target = trash_dir / f"{concept_id}.{ts}.{n}.md"
+            n += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path.replace(target)
+
+    # Index cleanup is derived data: if it somehow fails, the next sync still
+    # removes the row because .trash/ is excluded from _iter_concepts.
+    try:
+        from . import fts
+        fts.delete_document(agent_dir, concept_id)
+    except Exception:
+        pass
+    return {"agent_id": agent_id, "concept_id": concept_id,
+            "deleted": True, "trashed": str(target)}
 
 
 def append_log(agent_id: str, action: str, detail: str) -> dict:
@@ -674,12 +916,20 @@ def agent_index(agent_id: str) -> dict:
     _sync_agent_index(agent_id)
 
     from . import fts
-    concepts = [
-        {"concept_id": c["concept_id"],
-         "title": c["title"] or c["concept_id"],
-         "type": c["type"]}
-        for c in fts.list_meta(base)
-    ]
+    concepts = []
+    for c in fts.list_meta(base):
+        row = {"concept_id": c["concept_id"],
+               "title": c["title"] or c["concept_id"],
+               "type": c["type"]}
+        try:
+            fm_c, _ = parse_markdown(
+                (base / f"{c['concept_id']}.md").read_text(encoding="utf-8"))
+            superseded = _superseded_fields(fm_c)
+            if superseded:
+                row.update(superseded)
+        except (OSError, yaml.YAMLError):
+            pass
+        concepts.append(row)
 
     return {"agent_id": agent_id,
             "persona_preview": persona["preview"] if persona else None,

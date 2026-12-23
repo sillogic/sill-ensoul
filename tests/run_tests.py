@@ -39,7 +39,8 @@ def main() -> None:
     tests = [
         "tests.test_search",         # H1/H7 检索回归(FTS5 + persona 排除)
         "tests.test_hybrid_search",  # P0 混合检索(可选 embedding + RRF + 降级)
-        "tests.test_mcp_live",       # MCP 壳层(8 工具)
+        "tests.test_p1_lifecycle",    # P1 去重警告 + superseded + wiki_delete_concept
+        "tests.test_mcp_live",       # MCP 壳层(9 工具)
         "tests.test_http_live",      # HTTP transport + Bearer 鉴权(SIL-7/D11)
         "tests.test_users",           # 多租户:用户表 + tenant 隔离(SIL-8/D12)
         "tests.test_cross_project",  # 跨项目记忆端到端

@@ -7,7 +7,7 @@
 > This file is the authoritative source, shipped with the Sill-Ensoul repo.
 
 You have a set of sill-ensoul tools (list_agents / agent_index / wiki_search / wiki_read /
-wiki_write_concept / wiki_append_log, etc.). This is the ensouler long-term memory
+wiki_write_concept / wiki_delete_concept / wiki_append_log, etc.). This is the ensouler long-term memory
 system — each Agent's memory **accumulates across projects**, letting you carry
 historical experience into new projects. This is your core advantage over a plain
 "current-project-context-only" assistant.
@@ -45,7 +45,9 @@ professional role need not trigger it.
    <agent_id>" or confirms the inferred switch as described above.
 2. **Recall**: `wiki_search(agent_id, query="<task keywords>")` → `wiki_read` the
    hits. **Always search before starting professional work** — begin with real
-   recalled experience, not from scratch.
+   recalled experience, not from scratch. If a hit/read concept has
+   `status: superseded`, do not cite it directly — read its `superseded_by`
+   target instead.
 3. **Cite real experience**: When answering professional questions, cite the concept
    you read (with concept_id/title). If search returns nothing, say plainly "I have
    no memory on this" — don't pretend. **Project/experience queries**: "what
@@ -69,6 +71,11 @@ professional role need not trigger it.
    distillation, not raw transcript) plus a matching `wiki_append_log`, **then
    briefly tell the user** what you wrote (concept_id + title + one-line gist).
    Criterion: it's worth distilling only if the next similar project would reuse it.
+   If `wiki_write_concept` returns `warnings` about a similar existing concept,
+   merge or rewrite instead of duplicating. When a new conclusion supersedes
+   an old entry, update the old entry via `wiki_write_concept` with frontmatter
+   `status: superseded` + `superseded_by: <new concept_id>` (pass them through
+   `extra_json`) — don't delete the old entry.
    The user retains after-the-fact veto (delete/edit on request) — that's the
    quality gate, not pre-write confirmation. **Irreversible ops still need
    pre-confirmation** (e.g., `delete_agent`). **At the end of a task or milestone,
@@ -103,7 +110,8 @@ do not assume an entry written on another machine describes this one.
   distillations.
 
 **Anti-patterns**: answering without waking up / fabricating memory when search
-returns nothing / writing raw transcript into a concept / omitting the `type` field
+returns nothing / citing a `status: superseded` entry without reading its
+`superseded_by` / writing raw transcript into a concept / omitting the `type` field
 / writing to memory without notifying the user afterward / distilling trivial
 one-off details as if they were reusable experience / **dumping project-specific
 experience into `expertise/` because it sounds generic** / **installing skills for the

@@ -55,7 +55,7 @@ ensoul 与 Multica **无结构性冲突，分层互补**：
 MCP，但担心「装了 ensoul 的 multica 调装了 ensoul 的 CLI」出问题。**结论：兼容性由
 构造保证，无需为任何一类做专门分支或新代码**：
 
-- **数据完整性层 = 已解决（非风险）**：server.py 完全无状态（8 工具全部显式传
+- **数据完整性层 = 已解决（非风险）**：server.py 完全无状态（9 工具全部显式传
   agent_id，无全局 session/active-agent，stdio 不占端口）—— N 个 MCP 客户端 = N 个
   独立进程读写同一文件库。写路径全部在 D9 锁 + 原子写内（每 agent 目录 `.lock.db` +
   `BEGIN IMMEDIATE` 跨进程互斥 + `_atomic_write_text` os.replace），并发写被串行化，
@@ -64,7 +64,7 @@ MCP，但担心「装了 ensoul 的 multica 调装了 ensoul 的 CLI」出问题
 - **纪律层 = 真正的剩余摩擦点**（锁防损坏、防不了两个「心智」以同一 agent_id 同时
   写作），两条约定：
   1. **嵌套一层写**：multica runtime 内嵌套的 CLI 只当执行工具，记忆层归外层 agent
-     管（已持 8 工具）；嵌套会话按各 CLI 机制禁用 ensoul（配置动作，非代码分叉）。嵌
+     管（已持 9 工具）；嵌套会话按各 CLI 机制禁用 ensoul（配置动作，非代码分叉）。嵌
      套确实要用 → 换不同 agent_id，或接受去重（蒸馏规则先 search 再写天然防重）；
      `ENSOUL_KB` 可整体切库做完全隔离，但那是隔离非共享，一般不要。
   2. **同一机器一个 server 版本一个 KB**：一台机器所有 CLI 注册同一个命令（`cmd /c
@@ -92,7 +92,7 @@ MCP，但担心「装了 ensoul 的 multica 调装了 ensoul 的 CLI」出问题
 
 - **transport 可换 = 配置不是代码，且 HTTP 适配器已实现**：MCP 客户端注册本就是配置驱动
   （今天 `{"type":"stdio",...}`，远程 `{"type":"streamable-http","url":...}`），换远程 =
-  换注册条目，server 工具面（8 工具）与数据层一行不动。HTTP transport = 新增适配器
+  换注册条目，server 工具面（9 工具）与数据层一行不动。HTTP transport = 新增适配器
   （`ensoul/http.py`，复用 server.py 的同一批工具 callable），不是重构 —— D1 承诺兑现。
 - **多租户 = KB 根注入，数据模型不用改**：`ENSOUL_KB` 环境变量已让 KB 根可注入，租户 =
   每租户一个 KB 根（或路径前缀），agent_id 仍是数据层唯一身份键；SIL-8 开工时直接加

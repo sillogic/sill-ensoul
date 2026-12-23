@@ -128,7 +128,7 @@
   管道，天然私密；HTTP 一上公网/tailnet，谁拿到地址谁读全部记忆就不成立。多租户
   （SIL-8，数据层「连上来后看哪份记忆」）与鉴权正交，另卡跟踪，不在本次范围。
 - **决策**：新增 `ensoul/http.py` = Streamable HTTP 适配器，复用 `server.py` 的同一批
-  工具 callable（8 工具定义一次，D1 保持：transport 是适配器不是重构）。外层包 Bearer
+  工具 callable（9 工具定义一次，D1 保持：transport 是适配器不是重构）。外层包 Bearer
   鉴权中间件，先于路由执行：
   - 静态 token 来自 env `ENSOUL_MCP_TOKEN`；未配置 → 拒绝启动（fail-closed：无鉴权的
     远程 server 正是 SIL-7 要消灭的）。
@@ -162,7 +162,7 @@
   - **用户表**：`base/users.json`（base 根上，故意不在任何 tenant 根内 —— tenant 读不到也写不到它）。存 `user_id → name + token_hash(sha256) + enabled + created_at + note`；**token 只存哈希**，明文只在 create/reset 时展示一次（文件泄漏 ≠ 凭据泄漏；支持吊销/重置）。
   - **admin 形态（用户拍板：方案 A）**：零 UI 的 `sill-ensoul-admin` CLI（`user create/list/revoke/enable/reset`），在服务器上跑；B（`/admin/*` 端点 + 静态页）作为 A 的薄壳包装，随时可加。create/reset 同时生成**md 接入卡**（见下）。
   - **鉴权两路**：owner token（env `ENSOUL_MCP_TOKEN`，SIL-7）→ 身份 `owner` → base 根（**向后兼容**，存量部署零改动）；用户 token → 查表 → `user_id` → `base/tenants/<user_id>/`。吊销即时生效（每次请求现查表，无进程内缓存，无需重启）。
-  - **工具层唯一改动**：`okf.kb_root()` 从进程级全局解析改为按请求身份解析 —— HTTP 中间件鉴权通过后把身份注入 contextvar（`okf.request_identity`），请求结束还原；stdio（`sill-ensoul-mcp`）/admin CLI/测试无身份 → 解析到 base 根，行为逐字节不变。8 个工具零改动（D1 继续成立：transport 是适配器）。anyio 的 `to_thread` 会拷贝当前 context，同步工具 handler 也能看到身份。
+  - **工具层唯一改动**：`okf.kb_root()` 从进程级全局解析改为按请求身份解析 —— HTTP 中间件鉴权通过后把身份注入 contextvar（`okf.request_identity`），请求结束还原；stdio（`sill-ensoul-mcp`）/admin CLI/测试无身份 → 解析到 base 根，行为逐字节不变。9 个工具零改动（D1 继续成立：transport 是适配器）。anyio 的 `to_thread` 会拷贝当前 context，同步工具 handler 也能看到身份。
   - **接入卡 = SIL-35 自识别分节模式的复用与扩展**：单文件，A Claude Code / B Codex / C zcode / D 其他 CLI + **E Multica**（平台 agent：先按 A–D 装工具，再按 `ensoul-multica-binding` 规则 `list_agents` 匹配绑/建分身，工具不热加载的当前 run 按降级规则先干活）。真实 URL+token 在生成时填入；**卡含活 token，必须留在仓库外**（CLI 默认写到 cwd 并打印警告；不入 git、不走公开渠道，公网必须 TLS）。
 - **附带收益**：隔离在 KB 根层 → 两个租户可各有同名 agent（都是 `ensoul-dev`）不冲突；多机命名规则（分身id@机器）在租户内部照旧。
 - **边界**：用户表是 admin 单写者（服务器上一个管理员操作），读改写 + 原子写足够，不复用 D9 per-agent 锁；并发 admin 操作最后写者胜，小团队可接受。
@@ -211,10 +211,10 @@
 
 #### #13 — 🟢 server.py 工具数增长后应按职责拆分
 
-- **现状**：`server.py` 8 个 `@mcp.tool` 平铺，Phase 1（8 个 wiki/agent 工具）都在。
+- **现状**：`server.py` 9 个 `@mcp.tool` 平铺，Phase 1（9 个 wiki/agent 工具）都在。
 - **何时该拆**：工具数超过 ~15，或出现新的工具组（如未来加记忆压缩、向量化等）。
 - **怎么拆**：`server.py` 留 FastMCP 实例 + main() + 共享 `_dump`；工具按组进 `tools_wiki.py` 等，通过 FastMCP 的跨模块注册机制挂到 mcp。
-- **为什么不修**：8 个工具 119 行，没到痛；拆要验证 FastMCP 跨模块注册机制，有不确定性；现在拆是过早优化。
+- **为什么不修**：9 个工具 119 行，没到痛；拆要验证 FastMCP 跨模块注册机制，有不确定性；现在拆是过早优化。
 
 ---
 

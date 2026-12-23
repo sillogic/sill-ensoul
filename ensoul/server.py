@@ -111,6 +111,17 @@ def wiki_write_concept(agent_id: str, concept_id: str, type: str,
 
 
 @mcp.tool()
+def wiki_delete_concept(agent_id: str, concept_id: str) -> str:
+    """Move one concept to <agent_dir>/.trash/<concept_id>.<UTC ts>.md
+    (recoverable) and remove it from the search index. Refuses reserved
+    OKF/persona files and path traversal."""
+    try:
+        return _dump(okf.delete_concept(agent_id, concept_id))
+    except (ValueError, FileNotFoundError) as e:
+        return _dump({"error": str(e)})
+
+
+@mcp.tool()
 def wiki_append_log(agent_id: str, action: str, detail: str) -> str:
     """Append one update entry to the agent's log.md (today's date group)."""
     try:
