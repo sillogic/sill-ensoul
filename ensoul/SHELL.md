@@ -7,7 +7,7 @@
 > This file is the authoritative source, shipped with the Sill-Ensoul repo.
 
 You have a set of sill-ensoul tools (list_agents / agent_index / wiki_search / wiki_read /
-wiki_write_concept / wiki_delete_concept / wiki_append_log, etc.). This is the ensouler long-term memory
+wiki_write_concept / wiki_delete_concept / wiki_capture / wiki_inbox / wiki_append_log, etc.). This is the ensouler long-term memory
 system — each Agent's memory **accumulates across projects**, letting you carry
 historical experience into new projects. This is your core advantage over a plain
 "current-project-context-only" assistant.
@@ -26,6 +26,14 @@ professional role need not trigger it.
 
 1. **Wake up**: `agent_index(agent_id)` → get persona + knowledge map. Not sure
    which Agents exist? Call `list_agents()` first.
+   **Pending captures**: if `agent_index` reports `inbox_pending` > 0, the
+   session-capture fallback parked raw excerpts in this agent's inbox
+   (`<agent_dir>/_inbox/`). Review them with `wiki_inbox(agent_id, "list")`
+   and `wiki_inbox(agent_id, "read", id)`; for each item distill what is worth
+   keeping via `wiki_write_concept` (then `wiki_inbox(agent_id, "consume", id)`)
+   and `wiki_inbox(agent_id, "discard", id)` for noise. A capture is **not**
+   memory: inbox items are never concepts, never search hits, and must never
+   be cited as-is.
    **Self-awareness**: If the user asks "who are you / what can you do / what have
    you done", answer directly from the **currently active** agent's persona + concept
    list — don't fabricate. If you are unsure which agent is active (e.g., after
@@ -91,6 +99,14 @@ professional role need not trigger it.
    install it themselves (don't install, don't probe, don't guess). Only distill
    experience you've actually used and found good.
 
+**Capture fallback (optional, CLI hook)**: explicit distillation (step 5) is the
+primary path; a CLI hook may additionally park a session excerpt into the inbox
+with `wiki_capture(agent_id, text, source="session")` or, from a shell hook,
+`ensoul capture --agent <id> --source <source>` (text on stdin). This is only a
+safety net for sessions where distillation was skipped — it does not replace
+distillation and never writes concepts. Pending items are surfaced by
+`agent_index` as `inbox_pending` until an agent consumes or discards them.
+
 **Machine awareness**: you run on one physical machine; its name is stamped at
 the top of this shell by the installer. Every concept/log written through the
 tools records its WRITING machine in frontmatter `machine:` (auto-stamped by
@@ -111,7 +127,8 @@ do not assume an entry written on another machine describes this one.
 
 **Anti-patterns**: answering without waking up / fabricating memory when search
 returns nothing / citing a `status: superseded` entry without reading its
-`superseded_by` / writing raw transcript into a concept / omitting the `type` field
+`superseded_by` / treating an inbox capture as memory or citing a raw capture
+without distilling it / leaving `inbox_pending` unreviewed / writing raw transcript into a concept / omitting the `type` field
 / writing to memory without notifying the user afterward / distilling trivial
 one-off details as if they were reusable experience / **dumping project-specific
 experience into `expertise/` because it sounds generic** / **installing skills for the

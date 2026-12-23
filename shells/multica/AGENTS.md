@@ -24,7 +24,7 @@
 
 **每次 run 开始的强制步骤：**
 
-1. `agent_index("<分身id>")` —— 加载分身 persona + 知识地图，以分身身份工作。
+1. `agent_index("<分身id>")` —— 加载分身 persona + 知识地图，以分身身份工作。若返回里 `inbox_pending > 0`，先 `wiki_inbox("<分身id>", "list")` / `"read"` 看自动捕获的摘录：有价值的 `wiki_write_concept` 蒸馏后 `consume`，无价值的 `discard`（capture 不是记忆，不当结论引用）。
 2. 开工前 `wiki_search("<分身id>", "<任务关键词>")` 检索记忆，命中就 `wiki_read`；记忆里
    没有就明说「没有相关记忆」，不编造。命中 `status: superseded` 的条目不直接引用，
    转读 `superseded_by` 指向的新条目。

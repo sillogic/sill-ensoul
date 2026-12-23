@@ -122,6 +122,33 @@ def wiki_delete_concept(agent_id: str, concept_id: str) -> str:
 
 
 @mcp.tool()
+def wiki_capture(agent_id: str, text: str, source: str = "session",
+                 note: str = "") -> str:
+    """Park a session excerpt in the agent's capture inbox
+    (<agent_dir>/_inbox/<id>.md). Capture is NOT memory: it never touches
+    concept files or the search index. Review pending items via agent_index
+    (inbox_pending) / wiki_inbox, then distill with wiki_write_concept and
+    consume (or discard) the item. Rejects empty text and unknown agents."""
+    try:
+        return _dump(okf.capture(agent_id, text, source or "session", note or ""))
+    except (ValueError, FileNotFoundError) as e:
+        return _dump({"error": str(e)})
+
+
+@mcp.tool()
+def wiki_inbox(agent_id: str, action: str, id: str = "") -> str:
+    """Manage an agent's capture inbox. action: list | read | consume | discard.
+    list: pending items (id/captured_at/source/length/preview) + pending count;
+    read: full item by id; consume: mark as distilled (moved to
+    _inbox/.consumed/); discard: delete the item. Unknown id / invalid action
+    return {"error": ...}."""
+    try:
+        return _dump(okf.inbox(agent_id, action, id or ""))
+    except (ValueError, FileNotFoundError) as e:
+        return _dump({"error": str(e)})
+
+
+@mcp.tool()
 def wiki_append_log(agent_id: str, action: str, detail: str) -> str:
     """Append one update entry to the agent's log.md (today's date group)."""
     try:

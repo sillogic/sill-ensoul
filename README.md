@@ -126,7 +126,7 @@ detection, verification, what-not-to-do) is [UPGRADE.md](UPGRADE.md) — say
 ```
   Claude Code / Codex / zcode / Cursor   ← inference runs in each CLI's model vendor, not locked
            |  load persona + wiki slice (thin shell: AGENTS.md / CLAUDE.md)
-        sill-ensoul-mcp (MCP server, 9 tools, read/write/search)
+        sill-ensoul-mcp (MCP server, 11 tools, read/write/search)
            |  read/write
   knowledge/agents/<id>/   ← one OKF bundle per ensouler (markdown files)
   knowledge/agents/<id>/.fts/index.db   ← local SQLite FTS5 index, derived from the .md files
@@ -142,11 +142,13 @@ detection, verification, what-not-to-do) is [UPGRADE.md](UPGRADE.md) — say
 
 **Optional hybrid retrieval (P0, off by default)**: configure an OpenAI-compatible embedding endpoint (or local Ollama's `/v1/embeddings`) and `wiki_search` fuses FTS5 BM25 with vector recall via RRF (k=60). With no URL/model configured, behavior is pure FTS5 — exactly as before, no network calls, no extra dependencies. Set `ENSOUL_EMBEDDING_URL` (base URL, e.g. `http://localhost:11434/v1`) and `ENSOUL_EMBEDDING_MODEL`; optionally `ENSOUL_EMBEDDING_KEY` (Bearer) and `ENSOUL_EMBEDDING_TIMEOUT` (default ~5s). Vectors are cached in the derived `.fts/index.db` and recomputed lazily; `sill-ensoul-init --rebuild-index` batch-fills them. Privacy: text is only sent when you explicitly configure a URL.
 
+**Auto-capture fallback (P2, capture != memory)**: a session excerpt can be parked in `<agent_dir>/_inbox/` via `wiki_capture` or the `ensoul capture --agent <id> --source <hook>` CLI hook. Captures are **not** concepts — they never enter `wiki_search`, the concept list or the dedup checks. While any capture is pending, `agent_index` reports `inbox_pending: N`; review with `wiki_inbox(agent_id, "list"|"read")`, distill what matters with `wiki_write_concept`, then `wiki_inbox(agent_id, "consume", id)` (archived under `_inbox/.consumed/`) or `"discard"`.
+
 Core loop: **wake** (load persona + knowledge map) → **recall** (search relevant experience) → **cite** (reference real memory with concept_id) → **distill** (new experience, written directly with a heads-up). Memory persists across projects and sessions.
 
 ---
 
-## 9 Tools
+## 11 Tools
 
 | Tool | Purpose |
 |---|---|
@@ -158,6 +160,8 @@ Core loop: **wake** (load persona + knowledge map) → **recall** (search releva
 | `wiki_read` | Read a concept's details |
 | `wiki_write_concept` | Distill new experience (type required) |
 | `wiki_delete_concept` | Move a concept to `.trash/` (recoverable) and remove it from the index; reserved/persona files and path traversal are refused |
+| `wiki_capture` | Park a session excerpt in the agent's `_inbox/` (capture != memory: no concept, no index) |
+| `wiki_inbox` | Manage the capture inbox: `list` / `read` / `consume` (distilled, archived) / `discard` |
 | `wiki_append_log` | Log a change |
 
 > Multi-ensouler collaboration needs no dedicated tools: any agent can use `wiki_write_concept(agent_id=...)` to operate on **another** agent's memory — orchestrator reads/writes directly (see [docs/ROADMAP.md](docs/ROADMAP.md) D6).
@@ -166,7 +170,7 @@ Core loop: **wake** (load persona + knowledge map) → **recall** (search releva
 
 ## Remote deployment (HTTP server)
 
-Run the **same 9 tools** as a Streamable HTTP MCP server on any machine (VPS / home server / tailnet) so multiple machines share **one** knowledge base. Every request is gated by a static **Bearer token** (SIL-7 / D11) — single-tenant today, with an identity→KB-root seam for future multi-tenancy.
+Run the **same 11 tools** as a Streamable HTTP MCP server on any machine (VPS / home server / tailnet) so multiple machines share **one** knowledge base. Every request is gated by a static **Bearer token** (SIL-7 / D11) — single-tenant today, with an identity→KB-root seam for future multi-tenancy.
 
 ```bash
 pip install "sill-ensoul[http] @ git+https://github.com/sillogic/sill-ensoul.git"   # not on PyPI yet
@@ -239,7 +243,7 @@ Four release tests, all green = core loop works (each builds its own temp KB, ru
 | Test | Verifies |
 |---|---|
 | `test_search` | FTS5 search + persona exclusion (11 regressions) |
-| `test_mcp_live` | MCP shell layer (9 tools, real stdio) |
+| `test_mcp_live` | MCP shell layer (11 tools, real stdio) |
 | `test_http_live` | HTTP transport + Bearer auth (fail-closed, 401 gate, real uvicorn e2e) |
 | `test_cross_project` | Cross-project memory retention (end-to-end) |
 

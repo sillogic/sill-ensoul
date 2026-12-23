@@ -24,6 +24,7 @@
 2. **唤醒 Agent**（拿到 persona + 知识地图）：
    - `agent_index(agent_id)` → 返回 persona 预览、index.md 地图、全部 concept 清单。
    - 这一步只加载"地图和人格"，不爆上下文。
+   - **看到 `inbox_pending > 0` 就先清 inbox（自动捕获兜底）**：说明上次会话有摘录被 hook 存进了暂存区（`<agent_dir>/_inbox/`）。用 `wiki_inbox(agent_id, "list")` 列待处理条目，`wiki_inbox(agent_id, "read", id)` 读全文；有价值的用 `wiki_write_concept` 蒸馏沉淀后 `wiki_inbox(agent_id, "consume", id)`，没价值的 `wiki_inbox(agent_id, "discard", id)`。**capture ≠ memory**：inbox 里的原文不是 concept、不进 `wiki_search`、不能当结论直接引用。
 3. **按当前任务检索相关经验**（关键步骤，不要跳过）：
    - `wiki_search(agent_id, query="<当前任务的关键词>")` → BM25 全文检索，返回最相关的 concept。
    - 拿前 1~3 条命中，用 `wiki_read(agent_id, concept_id)` 读细节。
@@ -225,6 +226,22 @@
 
 **为什么这是产品级规则**：agent 的个人 wiki 不会进入 repo，新用户不会继承某个 agent 的私有记忆。只有把"任务结束要检查沉淀"写进默认 workflow/shell，所有新安装用户才能默认获得这个防漏机制。
 
+### 4.7 自动捕获兜底（inbox，capture ≠ memory）
+
+显式蒸馏（§4.1–§4.6）是主路；万一某次会话没蒸馏（换模型、忘写、没装薄壳），自动捕获作为**兜底**把会话摘录暂存起来，新会话能看见、可补蒸馏。
+
+- **capture ≠ memory**：摘录存在 `<agent_dir>/_inbox/<UTC时间戳>-<短id>.md`（frontmatter：`type: Capture` / `captured_at` / `source` / `status: pending`），**不是 OKF concept**：不进 concept 清单、不进 `wiki_search`（纯 FTS 与 hybrid 路径都不进）、不进 fts meta、不参与查重。
+- **入口**：MCP 工具 `wiki_capture(agent_id, text, source, note)`；或 CLI（供 CLI hook 在会话结束时调用）：
+  ```bash
+  some-hook | ensoul capture --agent <id> --source claude-hook
+  ensoul inbox --agent <id> list|read|consume|discard [--id <item-id>]
+  ```
+  不自动把摘录升成 concept，也不在 `wiki_write_concept` 里自动清 inbox。
+- **消费流程**：`agent_index` 报 `inbox_pending > 0` → `wiki_inbox(agent_id, "list")` / `"read"` 看摘录 → 有价值就 `wiki_write_concept` 蒸馏，然后 `wiki_inbox(agent_id, "consume", id)`（移入 `_inbox/.consumed/`，可恢复）；无价值就 `wiki_inbox(agent_id, "discard", id)`（删除）。
+- **边界**：inbox 是暂存，不是记忆；没蒸馏的摘录永远不进检索，也不该被当作经验引用。「以后要查」的内容必须蒸馏成 concept 才算记住。
+
+> 后续可选（尚未做）：CLI transcript importer（Claude Code / Codex session JSONL → inbox），格式易漂移，后置。
+
 ---
 
 ## 5. 切换 Agent
@@ -233,7 +250,7 @@
 
 ---
 
-## 6. 工具速查（9 个，跨 CLI 名称一致）
+## 6. 工具速查（11 个，跨 CLI 名称一致）
 
 | 工具 | 何时用 |
 |---|---|
@@ -245,6 +262,8 @@
 | `wiki_read` | 读某条 concept 的细节 |
 | `wiki_write_concept` | 沉淀新经验（type 必填） |
 | `wiki_delete_concept` | 把一条 concept 移到 `.trash/`（可恢复）并从索引移除；保留文件/路径穿越被拒 |
+| `wiki_capture` | 把会话摘录存进 inbox 暂存（**capture ≠ memory**，不碰 concept/FTS） |
+| `wiki_inbox` | 管理 inbox：`list` / `read` / `consume`（已蒸馏，归档）/ `discard`（丢弃） |
 | `wiki_append_log` | 记一笔变更 |
 
 > 多 agent 协作不需要专门工具：`wiki_*` 的 `agent_id` 参数可指向**任何** agent。唤醒 A 时，可直接 `wiki_write_concept(agent_id="B", ...)` 写 B 的记忆、`wiki_read(agent_id="B", ...)` 读 B——编排者直接操作，无需自治协商层（见 docs/ROADMAP.md D6）。
@@ -256,6 +275,7 @@
 - ❌ 用户提到专业任务，你不唤醒 Agent、不检索，直接凭空回答。
 - ❌ 检索不到，却假装"我记得"编一段经验。
 - ❌ 把整段会话原文写进 concept（应该提炼）。
+- ❌ 把 inbox 里的 capture 当记忆引用（它是未蒸馏摘录，不是 concept）；或看到 `inbox_pending` 一直不处理。
 - ❌ 写 concept 忘了 `type` 字段（OKF 必填，工具会报错）。
 - ❌ 在一个 Agent 的检索里读不到另一个 Agent 的记忆时，谎称查过。
 - ❌ skill 相关：自动安装或代装 skill（必须用户决定）；假设/猜测当前 CLI 装了某 skill 而不问用户；把 skill 的官方文档原文抄进经验（应记实操判断）。

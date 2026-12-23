@@ -1,4 +1,4 @@
-"""sill-ensoul HTTP MCP server: the same 9 OKF tools over Streamable HTTP,
+"""sill-ensoul HTTP MCP server: the same 11 OKF tools over Streamable HTTP,
 protected by Bearer-token auth (SIL-7).
 
 Purpose: deploy the knowledge base as a REMOTE MCP server (cloud VPS / tailnet)
@@ -7,7 +7,7 @@ so multiple machines share ONE memory. Authentication is the connection layer
 the server refuses to start without a configured token (fail-closed: a remote
 server without auth is exactly what SIL-7 eliminates).
 
-Transport is an adapter, not a rewrite (D1): the 9 tool callables stay defined
+Transport is an adapter, not a rewrite (D1): the 11 tool callables stay defined
 once in server.py as pure pass-through to okf.py; this module re-registers them
 on its OWN FastMCP instance (server.mcp's session manager is single-use, so the
 stdio instance can't serve HTTP). The data layer is untouched — the KB root is
@@ -18,7 +18,7 @@ Multi-tenant seam (SIL-8, Phase 1 BUILT): a valid token maps to an identity
  table at `users.json`), and an identity maps to a KB root
 (`_kb_root_for_identity` — owner => base root, a tenant user =>
  `base/tenants/<user_id>/`). The middleware injects the identity into
- okf.request_identity() for the duration of the request, so the 9 tools
+ okf.request_identity() for the duration of the request, so the 11 tools
  resolve their KB root per-request via okf.kb_root() — the auth protocol and
  the tool layer stay unchanged. See docs/ROADMAP.md D11/D12.
 
@@ -54,7 +54,7 @@ from . import users
 # FastMCP instance (server.mcp) cannot serve HTTP twice: its session manager
 # is single-use (.run() can only be called once per instance). So this module
 # builds its OWN FastMCP instance per create_app() call and re-registers the
-# same 9 callables — keep this tuple in sync with server.py's tool set.
+# same 11 callables — keep this tuple in sync with server.py's tool set.
 _TOOL_FUNCS = (
     server.list_agents,
     server.create_agent,
@@ -64,6 +64,8 @@ _TOOL_FUNCS = (
     server.wiki_read,
     server.wiki_write_concept,
     server.wiki_delete_concept,
+    server.wiki_capture,
+    server.wiki_inbox,
     server.wiki_append_log,
 )
 
@@ -163,7 +165,7 @@ class _BearerAuthMiddleware:
             "",
         ) or "unknown"
         # Inject the identity for the duration of this request: okf.kb_root()
-        # resolves per-request, so the 9 tools read/write the right tenant root
+        # resolves per-request, so the 11 tools read/write the right tenant root
         # with ZERO changes to the tool layer (D12). anyio's to_thread copies
         # the current context, so sync tool handlers see it too.
         with okf.request_identity(identity), okf.request_machine(machine):

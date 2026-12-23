@@ -34,6 +34,9 @@ sill-ensoul-init = "ensoul.init_cmd:main"
 # 多租户用户管理（SIL-8 方案 A：admin CLI，服务器上跑）。
 # create/revoke/enable/reset + 生成含真实 URL/token 的 md 接入卡。
 sill-ensoul-admin = "ensoul.admin_cmd:main"
+# P2 自动捕获兜底 CLI（`ensoul capture ...` / `ensoul inbox ...`）：供 CLI hook 把
+# 会话摘录存进 agent 的 _inbox 暂存区（capture != memory），以及查看/消费/丢弃。
+ensoul = "ensoul.capture_cmd:main"
 
 [tool.setuptools]
 packages = ["ensoul"]

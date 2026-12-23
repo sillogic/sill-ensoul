@@ -20,6 +20,7 @@ import difflib
 import math
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import sys
@@ -37,6 +38,15 @@ RESERVED = {"index.md", "log.md"}  # OKF SPEC 3.1 - never concept documents.
 # "推荐系统" written in the identity) from crowding out real experience entries
 # (H7). Persona is still surfaced via agent_index() -> persona_preview.
 EXTRA_NON_CONCEPT = {"agent.md"}
+# Agent-local directories that are NEVER concepts: `.trash/` (deleted concepts,
+# P1) and `_inbox/` (P2 auto-capture staging). Both are excluded from the
+# concept listing, the FTS index and dedup lookups: capture is not memory.
+NON_CONCEPT_DIRS = {".trash", "_inbox"}
+# Inbox layout: one markdown file per capture at <agent_dir>/_inbox/<id>.md.
+# Consumed captures move to _inbox/.consumed/ (archived, still not a concept).
+INBOX_DIRNAME = "_inbox"
+INBOX_ARCHIVE_DIRNAME = ".consumed"
+_INBOX_ACTIONS = ("list", "read", "consume", "discard")
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
 
 # P1 write-time dedup warnings: non-blocking hints returned by write_concept.
@@ -328,9 +338,10 @@ def _iter_concepts(agent_id: str):
         # (agent.md) is persona. Neither is a retrievable knowledge concept.
         if p.name.lower() in RESERVED or p.name.lower() in EXTRA_NON_CONCEPT:
             continue
-        # Deleted concepts live under .trash/ and must never re-enter the
-        # concept listing / search index.
-        if ".trash" in p.relative_to(base).parts:
+        # Deleted concepts live under .trash/ (P1) and pending captures live
+        # under _inbox/ (P2): neither may re-enter the concept listing / FTS
+        # index / dedup lookups / agent_index concept rows.
+        if NON_CONCEPT_DIRS & set(p.relative_to(base).parts):
             continue
         yield p
 
@@ -352,6 +363,10 @@ def _concept_path(agent_id: str, concept_id: str) -> Path:
         raise ValueError("invalid concept id")
     parts = concept_id.split("/")
     if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("invalid concept id")
+    # Non-concept trees (_inbox/ captures, .trash/ deleted concepts) are not
+    # addressable as concepts through read/write/delete.
+    if NON_CONCEPT_DIRS & set(parts):
         raise ValueError("invalid concept id")
     base = _agent_dir(agent_id)
     path = base / f"{concept_id}.md"
@@ -878,6 +893,195 @@ def delete_concept(agent_id: str, concept_id: str) -> dict:
             "deleted": True, "trashed": str(target)}
 
 
+# ---- P2: auto-capture inbox (capture != memory) -------------------------
+#
+# A capture is a session excerpt parked in <agent_dir>/_inbox/<id>.md. It is
+# NOT a concept: it never enters the OKF concept listing, the FTS index, hybrid
+# search or dedup lookups (all of them go through _iter_concepts, which skips
+# NON_CONCEPT_DIRS). The agent reviews pending captures via agent_index ->
+# inbox_pending / wiki_inbox, distills what is worth keeping with
+# wiki_write_concept, then explicitly consumes (archives) or discards the item.
+
+
+def _inbox_dir(agent_dir: Path) -> Path:
+    return agent_dir / INBOX_DIRNAME
+
+
+def _inbox_pending_paths(agent_id: str) -> list[Path]:
+    """Pending capture files, oldest first (ids embed a UTC timestamp)."""
+    inbox = _inbox_dir(_agent_dir(agent_id))
+    if not inbox.is_dir():
+        return []
+    out = []
+    for p in inbox.iterdir():
+        # skip dotfiles (atomic-write temp files, the .consumed/ archive dir)
+        if not p.is_file() or p.suffix.lower() != ".md" or p.name.startswith("."):
+            continue
+        out.append(p)
+    return sorted(out, key=lambda p: p.name)
+
+
+def _inbox_item_path(agent_id: str, item_id: str) -> Path:
+    """Resolve an inbox item id to <agent_dir>/_inbox/<id>.md, rejecting
+    traversal (same strictness as _concept_path: no separators/colons/'..')."""
+    if not isinstance(item_id, str) or not item_id.strip():
+        raise ValueError("invalid inbox id")
+    if ("\n" in item_id or "/" in item_id or "\\" in item_id
+            or ":" in item_id or ".." in item_id or item_id.startswith(".")):
+        raise ValueError("invalid inbox id")
+    inbox = _inbox_dir(_agent_dir(agent_id)).resolve()
+    path = (inbox / f"{item_id}.md").resolve()
+    if path.parent != inbox:
+        raise ValueError("invalid inbox id")
+    return path
+
+
+def _as_text(value) -> str:
+    """Normalize a frontmatter value to a string (YAML may parse timestamps
+    into datetime objects — H6)."""
+    if value is None:
+        return ""
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            pass
+    return str(value)
+
+
+def _read_inbox_item(path: Path) -> dict:
+    """Parse one inbox file into {id, captured_at, source, note, status,
+    length, preview, text}."""
+    fm, body = parse_markdown(path.read_text(encoding="utf-8"))
+    text = body.strip()
+    preview = " ".join(text.split())[:120]
+    return {
+        "id": path.stem,
+        "captured_at": _as_text(fm.get("captured_at")),
+        "source": _as_text(fm.get("source")) or "session",
+        "note": _as_text(fm.get("note")),
+        "status": _as_text(fm.get("status")) or "pending",
+        "length": len(text),
+        "preview": preview,
+        "text": text,
+    }
+
+
+def capture(agent_id: str, text: str, source: str = "session",
+            note: str = "") -> dict:
+    """Park a session excerpt in the agent's inbox (capture != memory).
+
+    Writes <agent_dir>/_inbox/<UTC ts>-<short id>.md with frontmatter
+    type: Capture / captured_at / source / status: pending / machine and the
+    excerpt as body. Does NOT touch concept files or the FTS index.
+    Raises FileNotFoundError for an unknown agent and ValueError for empty
+    text or an invalid agent id."""
+    if not isinstance(agent_id, str) or not agent_id.strip() or \
+            "/" in agent_id or "\\" in agent_id or ".." in agent_id:
+        raise ValueError("invalid agent_id")
+    agent_dir = _agent_dir(agent_id)
+    if not agent_dir.is_dir():
+        raise FileNotFoundError(f"agent '{agent_id}' not found")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("capture text must be a non-empty string")
+    source = _as_text(source).strip() or "session"
+    note_text = _as_text(note).strip()
+
+    now = datetime.now(timezone.utc)
+    ts = now.strftime("%Y%m%dT%H%M%SZ")
+    captured_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    inbox = _inbox_dir(agent_dir)
+    inbox.mkdir(parents=True, exist_ok=True)
+    fm = {
+        "type": "Capture",
+        "captured_at": captured_at,
+        "source": source,
+        "status": "pending",
+    }
+    if note_text:
+        fm["note"] = note_text
+    fm["machine"] = current_machine()
+    with _agent_lock(agent_id):
+        item_id = ""
+        for _ in range(20):
+            candidate = f"{ts}-{secrets.token_hex(3)}"
+            if not (inbox / f"{candidate}.md").exists():
+                item_id = candidate
+                break
+        if not item_id:  # pragma: no cover - 160 bits of entropy
+            raise RuntimeError("could not allocate a unique inbox id")
+        _atomic_write_text(inbox / f"{item_id}.md", serialize(fm, text))
+    return {"agent_id": agent_id, "id": item_id, "captured_at": captured_at,
+            "source": source, "status": "pending",
+            "path": f"{INBOX_DIRNAME}/{item_id}.md",
+            "pending": len(_inbox_pending_paths(agent_id))}
+
+
+def inbox(agent_id: str, action: str, id: str = "") -> dict:
+    """Manage one agent's capture inbox. action in list|read|consume|discard.
+
+    list    -> {pending: N, items: [{id, captured_at, source, note, length,
+               preview}]}
+    read    -> full item (adds text/status/action/pending)
+    consume -> move the item to _inbox/.consumed/ (archived, recoverable) and
+               drop it from pending; used after the excerpt was distilled
+    discard -> delete the item
+
+    Raises FileNotFoundError for an unknown agent or unknown id, ValueError
+    for an invalid action or a traversal-looking id."""
+    if not isinstance(agent_id, str) or not agent_id.strip() or \
+            "/" in agent_id or "\\" in agent_id or ".." in agent_id:
+        raise ValueError("invalid agent_id")
+    agent_dir = _agent_dir(agent_id)
+    if not agent_dir.is_dir():
+        raise FileNotFoundError(f"agent '{agent_id}' not found")
+    act = (action or "").strip().lower() if isinstance(action, str) else ""
+    if act not in _INBOX_ACTIONS:
+        raise ValueError(
+            f"invalid inbox action '{action}' "
+            f"(expected one of: {'|'.join(_INBOX_ACTIONS)})")
+    if act == "list":
+        items = [_read_inbox_item(p) for p in _inbox_pending_paths(agent_id)]
+        pending = len(items)
+        for it in items:
+            it.pop("text", None)
+        return {"agent_id": agent_id, "action": "list", "pending": pending,
+                "items": items}
+
+    path = _inbox_item_path(agent_id, id)
+    if not path.is_file():
+        raise FileNotFoundError(f"inbox item '{id}' not found")
+    if act == "read":
+        item = _read_inbox_item(path)
+        item.update({"agent_id": agent_id, "action": "read",
+                     "pending": len(_inbox_pending_paths(agent_id))})
+        return item
+    if act == "consume":
+        archive_dir = _inbox_dir(agent_dir) / INBOX_ARCHIVE_DIRNAME
+        with _agent_lock(agent_id):
+            if not path.is_file():
+                raise FileNotFoundError(f"inbox item '{id}' not found")
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            target = archive_dir / path.name
+            n = 1
+            while target.exists():
+                target = archive_dir / f"{path.stem}.{n}.md"
+                n += 1
+            path.replace(target)
+        return {"agent_id": agent_id, "id": id, "action": "consume",
+                "consumed": True,
+                "archived": f"{INBOX_DIRNAME}/{INBOX_ARCHIVE_DIRNAME}/{target.name}",
+                "pending": len(_inbox_pending_paths(agent_id))}
+    # discard
+    with _agent_lock(agent_id):
+        if not path.is_file():
+            raise FileNotFoundError(f"inbox item '{id}' not found")
+        path.unlink()
+    return {"agent_id": agent_id, "id": id, "action": "discard",
+            "discarded": True,
+            "pending": len(_inbox_pending_paths(agent_id))}
+
+
 def append_log(agent_id: str, action: str, detail: str) -> dict:
     """Append one entry to the agent's log.md under today's ISO date group.
     The read-modify-write runs under _agent_lock so concurrent callers cannot
@@ -931,9 +1135,24 @@ def agent_index(agent_id: str) -> dict:
             pass
         concepts.append(row)
 
-    return {"agent_id": agent_id,
-            "persona_preview": persona["preview"] if persona else None,
-            "index_md": index_text, "concepts": concepts}
+    result = {"agent_id": agent_id,
+              "persona_preview": persona["preview"] if persona else None,
+              "index_md": index_text, "concepts": concepts}
+    # P2: surface pending captures ONLY when there are any, so the default
+    # response shape for agents that never capture stays byte-for-byte the same.
+    pending_paths = _inbox_pending_paths(agent_id)
+    if pending_paths:
+        result["inbox_pending"] = len(pending_paths)
+        items = []
+        for p in pending_paths[:5]:
+            try:
+                it = _read_inbox_item(p)
+            except Exception:
+                continue
+            it.pop("text", None)
+            items.append(it)
+        result["inbox_items"] = items
+    return result
 
 
 def rebuild_index(agent_id: str) -> dict:

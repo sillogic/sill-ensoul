@@ -4,7 +4,7 @@
 > **机器可读适配意图**——在 Multica 对话里把本文件内容丢给目标 agent（或说「按 multica.md
 > 接入 sill-ensoul」），让接收 agent 自己完成：确认工具 → 确认平台 agent → 绑分身 → 验证。
 >
-> **前提（SIL-8 定案）**：你的 CLI 已经配好 sill-ensoul MCP（9 个工具可用）——这由你手里的
+> **前提（SIL-8 定案）**：你的 CLI 已经配好 sill-ensoul MCP（11 个工具可用）——这由你手里的
 > **另一份文件（CLI 安装，远程 MCP 接入）** 完成。本文件只做 Multica 平台侧：不含安装步骤、
 > 不含密钥，MCP 没配好时无法用它（见第 0 步）。
 

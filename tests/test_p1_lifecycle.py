@@ -13,7 +13,8 @@ Covers:
      traversal, errors clearly on missing concepts; MCP stdio registration and
      the HTTP transport route are reachable;
   4. rule/doc consistency: SHELL.md + WORKFLOW.md carry the two superseded
-     rules, README (en/zh) lists 9 tools including wiki_delete_concept.
+     rules, README (en/zh) lists the current tool set including
+     wiki_delete_concept (P2 added wiki_capture/wiki_inbox on top: 11 tools).
 
 Hybrid checks use the stdlib fake embedding server from test_hybrid_search
 (no real embedding endpoint exists on this machine).
@@ -411,7 +412,8 @@ def test_delete_concept_okf(check, srv):
 _EXPECTED_TOOLS = {
     "list_agents", "create_agent", "delete_agent", "agent_index",
     "wiki_search", "wiki_read", "wiki_write_concept",
-    "wiki_delete_concept", "wiki_append_log",
+    "wiki_delete_concept", "wiki_capture", "wiki_inbox",
+    "wiki_append_log",
 }
 
 
@@ -431,7 +433,7 @@ async def check_mcp_registration(check):
                 await session.initialize()
                 tools = await session.list_tools()
                 names = {t.name for t in tools.tools}
-                check("MCP：list_tools 注册 9 个工具（含 wiki_delete_concept）",
+                check("MCP：list_tools 注册 11 个工具（含 wiki_delete_concept）",
                       names == _EXPECTED_TOOLS)
 
                 async def call(tool, **args):
@@ -489,7 +491,7 @@ async def check_http_route(check):
                         await session.initialize()
                         tools = await session.list_tools()
                         names = {t.name for t in tools.tools}
-                        check("HTTP：tools/list 含 wiki_delete_concept（共 9）",
+                        check("HTTP：tools/list 含 wiki_delete_concept（共 11）",
                               names == _EXPECTED_TOOLS)
 
                         async def call(tool, **args):
@@ -536,16 +538,16 @@ def test_docs_consistency(check):
           "status: superseded" in workflow
           and "superseded_by" in workflow
           and "wiki_delete_concept" in workflow)
-    check("docs：WORKFLOW 工具速查标 9 个",
-          "工具速查（9 个" in workflow)
-    check("docs：README 中英均列出 wiki_delete_concept + 9 工具",
+    check("docs：WORKFLOW 工具速查标 11 个",
+          "工具速查（11 个" in workflow)
+    check("docs：README 中英均列出 wiki_delete_concept + 11 工具",
           "wiki_delete_concept" in readme_en
           and "wiki_delete_concept" in readme_zh
-          and "9 Tools" in readme_en and "9 tools" in readme_en
-          and "9 个工具" in readme_zh)
+          and "11 Tools" in readme_en and "11 tools" in readme_en
+          and "11 个工具" in readme_zh)
 
     func_names = {fn.__name__ for fn in http_server._TOOL_FUNCS}
-    check("工具清单：http._TOOL_FUNCS == server 9 工具",
+    check("工具清单：http._TOOL_FUNCS == server 11 工具",
           func_names == _EXPECTED_TOOLS
           and all(hasattr(server, n) for n in _EXPECTED_TOOLS))
     missing_docs = [
@@ -553,7 +555,7 @@ def test_docs_consistency(check):
         if name not in readme_en or name not in readme_zh
         or name not in workflow
     ]
-    check(f"工具清单：9 个工具名在 README(中英)/WORKFLOW 均列出 ({missing_docs})",
+    check(f"工具清单：11 个工具名在 README(中英)/WORKFLOW 均列出 ({missing_docs})",
           not missing_docs)
 
 
